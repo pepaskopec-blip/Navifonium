@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Navifonium</string>
+    <string name="widget_compact_name">Navifonium Compact Player</string>
+    <string name="widget_expanded_name">Navifonium Full Player</string>
+    <style name="Theme.Navifonium" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>
