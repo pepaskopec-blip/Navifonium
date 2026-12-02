@@ -52,3 +52,7 @@ Hotové instalátory najdeš v sekci [**GitHub Releases**](https://github.com/pe
 # 5. Sestavit iOS framework (vyžaduje nainstalovaný Xcode)
 ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64 -PenableIos=true
 ```
+
+## Licence
+
+Tento projekt je licencován pod [MIT licencí](LICENSE).
