@@ -153,4 +153,109 @@ class NavifoniumCoreTests {
         // Ensure non-silent audio data exists
         assertTrue(wav.drop(44).take(4000).any { it.toInt() != 0 })
     }
+
+    @Test
+    fun instantMixDoesNotViolateTimSortContractOnLargeLibraries() {
+        val seed = DemoMediaProvider.createCatalog().tracks.first()
+        val largeLibrary = (1..120).map { i ->
+            seed.copy(
+                id = "t_$i",
+                remoteId = "$i",
+                title = "Track $i",
+                genre = if (i % 3 == 0) seed.genre else "Other",
+                bpm = 90 + (i % 50),
+                starred = i % 2 == 0
+            )
+        }
+        // Previously crashed with IllegalArgumentException (TimSort contract violation) when >= 32 tracks
+        repeat(5) {
+            val mix = SmartPlaylistEngine.generatePersonalMix(PersonalMixType.INSTANT_MIX, largeLibrary, seed, limit = 30)
+            assertEquals(30, mix.size)
+            assertEquals(seed.id, mix.first().id)
+        }
+    }
+
+    @Test
+    fun upnpParserSelectsAvTransportControlUrlNotEarlierSiblingService() {
+        val xml = """
+            <root><device>
+                <friendlyName>Hi-Fi Streamer</friendlyName>
+                <manufacturer>AudioCo</manufacturer>
+                <UDN>uuid:streamer-99</UDN>
+                <serviceList>
+                    <service>
+                        <serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType>
+                        <controlURL>/upnp/control/rendering</controlURL>
+                    </service>
+                    <service>
+                        <serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType>
+                        <controlURL>control/avtransport</controlURL>
+                    </service>
+                </serviceList>
+            </device></root>
+        """.trimIndent()
+        val dev = UpnpProtocol.parseDeviceDescription("http://192.168.1.20:49152/upnp/desc.xml", xml)
+        assertNotNull(dev)
+        assertEquals("http://192.168.1.20:49152/upnp/control/avtransport", dev.controlUrl)
+    }
+
+    @Test
+    fun autoEqParserHandlesLsHsLpqHpqAndOptionalFields() {
+        val raw = """
+            Preamp: -4,5 dB
+            Filter 1: ON LS Fc 80 Hz Gain 3,5 dB
+            Filter 2: ON HS Fc 10000 Hz Gain -1.5 dB Q 0.71
+            Filter 3: ON LPQ Fc 18000 Hz Q 0.707
+            Filter 4: ON HP Fc 25 Hz
+        """.trimIndent()
+        val parsed = AutoEqCatalog.parseAutoEqText("Custom IEM", raw)
+        assertNotNull(parsed)
+        assertEquals(-4.5, parsed.preampDb, 0.01)
+        assertEquals(4, parsed.bands.size)
+        assertEquals(EqFilterType.LOW_SHELF, parsed.bands[0].filterType)
+        assertEquals(EqFilterType.HIGH_SHELF, parsed.bands[1].filterType)
+        assertEquals(EqFilterType.LOW_PASS, parsed.bands[2].filterType)
+        assertEquals(EqFilterType.HIGH_PASS, parsed.bands[3].filterType)
+    }
+
+    @Test
+    fun openSubsonicUrlNormalizationApiKeyAuthAndIsoDateParsing() {
+        val client = com.navifonium.shared.network.OpenSubsonicClient()
+        assertEquals("http://192.168.1.50:4533", client.normalizeBaseUrl("192.168.1.50:4533/"))
+        assertEquals("https://music.example.com", client.normalizeBaseUrl("music.example.com/rest/"))
+
+        val apiKeyServer = ServerConfig(
+            id = "s1",
+            name = "Srv",
+            baseUrl = "https://music.example.com",
+            username = "ignored",
+            apiKey = "secret-key"
+        )
+        val params = client.buildAuthParams(apiKeyServer)
+        assertEquals("secret-key", params["apiKey"])
+        assertFalse(params.containsKey("u"), "OpenSubsonic apiKey auth must omit 'u'")
+
+        assertEquals(0L, com.navifonium.shared.network.OpenSubsonicClient.parseIso8601ToEpochMs("1970-01-01T00:00:00Z"))
+        val t2024 = com.navifonium.shared.network.OpenSubsonicClient.parseIso8601ToEpochMs("2024-03-01T00:00:00Z")
+        assertEquals(19783L * 86_400_000L, t2024)
+    }
+
+    @Test
+    fun dspPipeline64ProcessesFloatPcmForHiResAudio() {
+        val dsp = DspPipeline64()
+        dsp.configure(
+            sampleRateHz = 96000,
+            newSettings = DspSettings(
+                enabled = true,
+                preampDb = 6.0,
+                monoDownmix = true,
+                limiterEnabled = true,
+                replayGainMode = ReplayGainMode.OFF
+            )
+        )
+        val floats = floatArrayOf(0.9f, 0.0f)
+        dsp.processFloatInterleavedInPlace(floats, 2, 2)
+        assertEquals(floats[0], floats[1], 0.0001f)
+        assertTrue(floats[0] in 0.5f..1.0f, "Soft limiter must keep float sample in valid range, got ${floats[0]}")
+    }
 }

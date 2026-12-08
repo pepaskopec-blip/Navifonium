@@ -8,6 +8,7 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.navifonium.shared.state.NavifoniumController
 import com.navifonium.shared.ui.NavifoniumRoot
+import com.navifonium.shared.ui.components.TextInputFocusTracker
 
 fun main() = application {
     val bridge = remember { DesktopPlatformBridge() }
@@ -23,7 +24,7 @@ fun main() = application {
         onKeyEvent = { event ->
             if (event.type == KeyEventType.KeyDown) {
                 when {
-                    event.key == Key.Spacebar && !event.isCtrlPressed && !event.isMetaPressed -> {
+                    event.key == Key.Spacebar && !event.isCtrlPressed && !event.isMetaPressed && !TextInputFocusTracker.isAnyTextInputFocused -> {
                         controller.togglePlayPause()
                         true
                     }

@@ -2,18 +2,23 @@ package com.navifonium.android
 
 import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes as AndroidAudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.AudioMixerAttributes
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.net.wifi.WifiInfo
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.glance.appwidget.updateAll
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
@@ -23,6 +28,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.work.*
 import com.navifonium.android.audio.NavifoniumDspAudioProcessor
+import com.navifonium.android.audio.PlaybackService
 import com.navifonium.android.cast.AndroidCastAndUpnpManager
 import com.navifonium.android.offline.OfflineDownloadWorker
 import com.navifonium.android.widget.CompactPlayerWidget
@@ -66,7 +72,10 @@ class AndroidPlatformBridge(private val context: Context) : PlatformBridge {
             )
             .setHandleAudioBecomingNoisy(true)
             .build()
-            .also { attachPlayerListener(it) }
+            .also {
+                exoPlayerInitialized = true
+                attachPlayerListener(it)
+            }
     }
 
     private val _playbackState = MutableStateFlow(EnginePlaybackState())
@@ -81,8 +90,16 @@ class AndroidPlatformBridge(private val context: Context) : PlatformBridge {
     private val _activeCastDevice = MutableStateFlow<CastDevice?>(null)
     override val activeCastDevice: StateFlow<CastDevice?> = _activeCastDevice.asStateFlow()
 
+    private val _downloadResults = MutableSharedFlow<DownloadResultEvent>(extraBufferCapacity = 32)
+    override val downloadResults: SharedFlow<DownloadResultEvent> = _downloadResults.asSharedFlow()
+
     private var onEndedListener: (() -> Unit)? = null
     private var currentDsp: DspSettings = DspSettings()
+    private var exoPlayerInitialized = false
+
+    fun emitDownloadResult(trackId: String, destPath: String, success: Boolean, errorMessage: String?) {
+        _downloadResults.tryEmit(DownloadResultEvent(trackId, destPath, success, errorMessage))
+    }
 
     init {
         refreshAudioOutputDevice()
@@ -112,6 +129,7 @@ class AndroidPlatformBridge(private val context: Context) : PlatformBridge {
 
             override fun onPlayerError(error: PlaybackException) {
                 _playbackState.update { it.copy(errorMessage = error.message, isPlaying = false) }
+                refreshWidgets()
             }
         })
     }
@@ -119,7 +137,7 @@ class AndroidPlatformBridge(private val context: Context) : PlatformBridge {
     private fun startPositionTicker() {
         scope.launch {
             while (isActive) {
-                if (_activeCastDevice.value == null && exoPlayer.isPlaying) {
+                if (exoPlayerInitialized && _activeCastDevice.value == null && exoPlayer.isPlaying) {
                     _playbackState.update {
                         it.copy(
                             positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
@@ -156,9 +174,30 @@ class AndroidPlatformBridge(private val context: Context) : PlatformBridge {
             wired != null -> AudioOutputType.WIRED to (wired.productName?.toString() ?: "Wired Headphones")
             else -> AudioOutputType.SPEAKER to "Android Speaker"
         }
-        val bitPerfect = type == AudioOutputType.USB_DAC &&
-            currentDsp.usbBitPerfectEnabled &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
+        var bitPerfect = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && usbDac != null) {
+            val mediaAttrs = AndroidAudioAttributes.Builder()
+                .setUsage(AndroidAudioAttributes.USAGE_MEDIA)
+                .setContentType(AndroidAudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+            runCatching {
+                if (currentDsp.usbBitPerfectEnabled) {
+                    val supported = audioManager.getSupportedMixerAttributes(usbDac)
+                    val bpAttr = supported.firstOrNull {
+                        it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT
+                    }
+                    if (bpAttr != null) {
+                        bitPerfect = audioManager.setPreferredMixerAttributes(mediaAttrs, usbDac, bpAttr)
+                    }
+                } else {
+                    audioManager.clearPreferredMixerAttributes(mediaAttrs, usbDac)
+                }
+            }
+        }
+
+        // Only bypass DSP when bit-perfect USB DAC mode is genuinely active on a connected USB DAC
+        dspProcessor.setBitPerfectBypass(bitPerfect)
 
         _playbackState.update {
             it.copy(audioOutputType = type, audioOutputName = name, isBitPerfectActive = bitPerfect)
@@ -167,19 +206,23 @@ class AndroidPlatformBridge(private val context: Context) : PlatformBridge {
 
     private fun registerNetworkMonitor() {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-        fun updateNow() {
-            val net = cm.activeNetwork
-            val caps = cm.getNetworkCapabilities(net)
+        fun updateNow(explicitCaps: NetworkCapabilities? = null) {
+            val caps = explicitCaps ?: cm.getNetworkCapabilities(cm.activeNetwork)
             val online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
             val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-            _networkState.value = NetworkState(isOnline = online, isWifi = wifi)
+            val ssid = if (wifi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                (caps.transportInfo as? WifiInfo)?.ssid
+                    ?.trim('"')
+                    ?.takeIf { it.isNotBlank() && !it.equals("<unknown ssid>", ignoreCase = true) }
+            } else null
+            _networkState.value = NetworkState(isOnline = online, isWifi = wifi, wifiSsid = ssid)
         }
         updateNow()
         runCatching {
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) = updateNow()
                 override fun onLost(network: Network) = updateNow()
-                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = updateNow()
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = updateNow(caps)
             })
         }
     }
@@ -203,7 +246,12 @@ class AndroidPlatformBridge(private val context: Context) : PlatformBridge {
     override fun writeTextFile(relativePath: String, content: String) {
         val f = File(context.filesDir, relativePath)
         f.parentFile?.mkdirs()
-        f.writeText(content)
+        val tmp = File(f.parentFile, "${f.name}.tmp")
+        tmp.writeText(content)
+        if (!tmp.renameTo(f)) {
+            f.writeText(content)
+            tmp.delete()
+        }
     }
 
     private fun cacheDir(): File = File(context.filesDir, "offline_cache").apply { mkdirs() }
@@ -231,20 +279,30 @@ class AndroidPlatformBridge(private val context: Context) : PlatformBridge {
 
     // ==================== PLAYBACK & DSP ====================
 
+    private fun ensurePlaybackServiceRunning() {
+        runCatching {
+            val intent = Intent(context, PlaybackService::class.java)
+            ContextCompat.startForegroundService(context, intent)
+        }.onFailure {
+            runCatching { context.startService(Intent(context, PlaybackService::class.java)) }
+        }
+    }
+
     override fun playTrack(track: Track, resolvedUri: String, startPositionMs: Long) {
         val cast = _activeCastDevice.value
         if (cast != null && cast.protocol != CastProtocol.LOCAL_DEVICE && resolvedUri.startsWith("http", true)) {
             scope.launch {
-                exoPlayer.pause()
-                val ok = castManager.castTrackToDevice(cast, track, resolvedUri)
+                if (exoPlayerInitialized) exoPlayer.pause()
+                val ok = castManager.castTrackToDevice(cast, track, resolvedUri, startPositionMs)
                 _playbackState.update {
                     it.copy(
                         currentTrackId = track.id,
                         isPlaying = ok,
-                        positionMs = 0L,
+                        positionMs = startPositionMs,
                         durationMs = track.durationMs,
                         audioOutputType = AudioOutputType.CAST,
-                        audioOutputName = cast.name
+                        audioOutputName = cast.name,
+                        errorMessage = if (ok) null else "Failed to cast to ${cast.name}"
                     )
                 }
             }
@@ -252,6 +310,7 @@ class AndroidPlatformBridge(private val context: Context) : PlatformBridge {
         }
 
         scope.launch {
+            ensurePlaybackServiceRunning()
             val uri = if (resolvedUri.startsWith("http", true) || resolvedUri.startsWith("content://", true)) {
                 Uri.parse(resolvedUri)
             } else {
@@ -265,6 +324,7 @@ class AndroidPlatformBridge(private val context: Context) : PlatformBridge {
                         .setTitle(track.title)
                         .setArtist(track.artist)
                         .setAlbumTitle(track.album)
+                        .setArtworkUri(track.coverArtUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse))
                         .build()
                 )
                 .build()
@@ -291,7 +351,12 @@ class AndroidPlatformBridge(private val context: Context) : PlatformBridge {
             _playbackState.update { it.copy(isPlaying = false) }
             return
         }
-        scope.launch { exoPlayer.pause() }
+        if (cast != null && cast.protocol == CastProtocol.CHROMECAST) {
+            scope.launch { castManager.pauseChromecast() }
+            _playbackState.update { it.copy(isPlaying = false) }
+            return
+        }
+        scope.launch { if (exoPlayerInitialized) exoPlayer.pause() }
     }
 
     override fun resume() {
@@ -301,40 +366,69 @@ class AndroidPlatformBridge(private val context: Context) : PlatformBridge {
             _playbackState.update { it.copy(isPlaying = true) }
             return
         }
-        scope.launch { exoPlayer.play() }
-    }
-
-    override fun stop() {
-        scope.launch { exoPlayer.stop() }
-        _playbackState.update { it.copy(isPlaying = false, positionMs = 0L) }
-    }
-
-    override fun seekTo(positionMs: Long) {
-        val cast = _activeCastDevice.value
-        if (cast != null && cast.protocol == CastProtocol.UPNP_DLNA) {
-            scope.launch { castManager.sendUpnpCommand(cast, "Seek", UpnpProtocol.buildSeekSoap(positionMs)) }
-            _playbackState.update { it.copy(positionMs = positionMs) }
+        if (cast != null && cast.protocol == CastProtocol.CHROMECAST) {
+            scope.launch { castManager.resumeChromecast() }
+            _playbackState.update { it.copy(isPlaying = true) }
             return
         }
         scope.launch {
-            exoPlayer.seekTo(positionMs)
-            _playbackState.update { it.copy(positionMs = positionMs) }
+            ensurePlaybackServiceRunning()
+            exoPlayer.play()
+        }
+    }
+
+    override fun stop() {
+        val cast = _activeCastDevice.value
+        if (cast != null && cast.protocol == CastProtocol.UPNP_DLNA) {
+            scope.launch { castManager.sendUpnpCommand(cast, "Stop", UpnpProtocol.buildStopSoap()) }
+        } else if (cast != null && cast.protocol == CastProtocol.CHROMECAST) {
+            scope.launch { castManager.pauseChromecast() }
+        }
+        scope.launch { if (exoPlayerInitialized) exoPlayer.stop() }
+        _playbackState.update { it.copy(isPlaying = false, positionMs = 0L) }
+        refreshWidgets()
+    }
+
+    override fun seekTo(positionMs: Long) {
+        val safePos = positionMs.coerceAtLeast(0L)
+        val cast = _activeCastDevice.value
+        if (cast != null && cast.protocol == CastProtocol.UPNP_DLNA) {
+            scope.launch { castManager.sendUpnpCommand(cast, "Seek", UpnpProtocol.buildSeekSoap(safePos)) }
+            _playbackState.update { it.copy(positionMs = safePos) }
+            return
+        }
+        if (cast != null && cast.protocol == CastProtocol.CHROMECAST) {
+            scope.launch { castManager.seekChromecast(safePos) }
+            _playbackState.update { it.copy(positionMs = safePos) }
+            return
+        }
+        scope.launch {
+            if (exoPlayerInitialized) exoPlayer.seekTo(safePos)
+            _playbackState.update { it.copy(positionMs = safePos) }
         }
     }
 
     override fun setVolume(volume: Float) {
-        scope.launch { exoPlayer.volume = volume.coerceIn(0f, 1f) }
+        val clamped = volume.coerceIn(0f, 1f)
+        val cast = _activeCastDevice.value
+        if (cast != null && cast.protocol == CastProtocol.CHROMECAST) {
+            scope.launch { castManager.setChromecastVolume(clamped) }
+            return
+        }
+        scope.launch { if (exoPlayerInitialized) exoPlayer.volume = clamped }
     }
 
     override fun updateDspSettings(settings: DspSettings, track: Track?) {
         currentDsp = settings
         dspProcessor.updateSettings(settings, track)
         scope.launch {
-            exoPlayer.skipSilenceEnabled = settings.skipSilence
-            exoPlayer.playbackParameters = PlaybackParameters(
-                settings.playbackSpeed.coerceIn(0.5f, 2.5f),
-                settings.playbackPitch.coerceIn(0.5f, 2.0f)
-            )
+            if (exoPlayerInitialized) {
+                exoPlayer.skipSilenceEnabled = settings.skipSilence
+                exoPlayer.playbackParameters = PlaybackParameters(
+                    settings.playbackSpeed.coerceIn(0.5f, 2.5f),
+                    settings.playbackPitch.coerceIn(0.5f, 2.0f)
+                )
+            }
             refreshAudioOutputDevice()
         }
     }
@@ -415,6 +509,9 @@ class AndroidPlatformBridge(private val context: Context) : PlatformBridge {
     }
 
     override suspend fun connectCastDevice(device: CastDevice) {
+        if (device.protocol == CastProtocol.CHROMECAST) {
+            castManager.connectChromecast(device)
+        }
         _activeCastDevice.value = device.copy(isConnected = true)
     }
 
@@ -422,15 +519,27 @@ class AndroidPlatformBridge(private val context: Context) : PlatformBridge {
         val current = _activeCastDevice.value
         if (current != null && current.protocol == CastProtocol.UPNP_DLNA) {
             castManager.sendUpnpCommand(current, "Stop", UpnpProtocol.buildStopSoap())
+        } else if (current != null && current.protocol == CastProtocol.CHROMECAST) {
+            castManager.disconnectChromecast()
         }
         _activeCastDevice.value = null
         refreshAudioOutputDevice()
     }
 
-    override suspend fun scheduleBackgroundDownload(track: Track, downloadUrl: String, destinationPath: String): Boolean {
+    override suspend fun scheduleBackgroundDownload(
+        track: Track,
+        downloadUrl: String,
+        destinationPath: String,
+        wifiOnly: Boolean
+    ): Boolean {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+            .build()
         val request = OneTimeWorkRequestBuilder<OfflineDownloadWorker>()
+            .setConstraints(constraints)
             .setInputData(
                 workDataOf(
+                    OfflineDownloadWorker.KEY_TRACK_ID to track.id,
                     OfflineDownloadWorker.KEY_URL to downloadUrl,
                     OfflineDownloadWorker.KEY_DEST_PATH to destinationPath,
                     OfflineDownloadWorker.KEY_TITLE to track.title

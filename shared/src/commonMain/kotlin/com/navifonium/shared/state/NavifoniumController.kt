@@ -9,6 +9,7 @@ import com.navifonium.shared.dsp.DspPipeline64
 import com.navifonium.shared.network.OpenSubsonicClient
 import com.navifonium.shared.platform.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.*
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -98,9 +99,16 @@ class NavifoniumController(
     }
 
     private val demoBundle = DemoMediaProvider.createCatalog()
-    private var store: PersistedStore = loadPersistedStore()
+    private val demoTracksFlow = MutableStateFlow(demoBundle.tracks)
+    private val storeFlow = MutableStateFlow(loadPersistedStore())
+    private val store: PersistedStore get() = storeFlow.value
+    private val persistTrigger = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
     private var sleepTimerJob: Job? = null
+    private var startTrackJob: Job? = null
+    private var unshuffledQueue: List<Track>? = null
     private var lastAutoSwitchedDeviceName: String? = null
+    private var lastReportedPlaybackError: String? = null
 
     private val _uiState = MutableStateFlow(NavifoniumUiState())
     val uiState: StateFlow<NavifoniumUiState> = _uiState.asStateFlow()
@@ -112,6 +120,24 @@ class NavifoniumController(
             scope.launch { onTrackCompleted() }
         }
 
+        // Single serialized persistence loop so rapid updates coalesce and never corrupt JSON on disk
+        scope.launch {
+            persistTrigger.collect {
+                delay(120L)
+                val snapshot = storeFlow.value
+                runCatching {
+                    platform.writeTextFile("navifonium_store_v1.json", json.encodeToString(snapshot))
+                }
+            }
+        }
+
+        // Observe background offline download completions (e.g., Android WorkManager)
+        scope.launch {
+            platform.downloadResults.collect { evt ->
+                onOfflineDownloadResult(evt.trackId, evt.destinationPath, evt.success, evt.errorMessage)
+            }
+        }
+
         // Observe playback state from platform audio engine
         scope.launch {
             platform.playbackState.collect { pb ->
@@ -120,6 +146,12 @@ class NavifoniumController(
                 if (store.dspSettings.autoSwitchProfileByDevice && pb.audioOutputName != lastAutoSwitchedDeviceName) {
                     lastAutoSwitchedDeviceName = pb.audioOutputName
                     tryAutoSwitchEqProfile(pb.audioOutputName)
+                }
+                if (!pb.errorMessage.isNullOrBlank() && pb.errorMessage != lastReportedPlaybackError) {
+                    lastReportedPlaybackError = pb.errorMessage
+                    postStatus("Playback error: ${pb.errorMessage}")
+                } else if (pb.errorMessage == null) {
+                    lastReportedPlaybackError = null
                 }
                 val signalPath = DspPipeline64.buildSignalPath(
                     track = curTrack,
@@ -170,75 +202,76 @@ class NavifoniumController(
         return false
     }
 
+    private inline fun updateStore(transform: (PersistedStore) -> PersistedStore): PersistedStore =
+        storeFlow.updateAndGet(transform)
+
     private fun loadPersistedStore(): PersistedStore {
         val raw = platform.readTextFile("navifonium_store_v1.json") ?: return PersistedStore()
         return runCatching { json.decodeFromString<PersistedStore>(raw) }.getOrDefault(PersistedStore())
     }
 
     private fun persistStore() {
-        scope.launch {
-            runCatching {
-                platform.writeTextFile("navifonium_store_v1.json", json.encodeToString(store))
-            }
-        }
+        persistTrigger.tryEmit(Unit)
     }
 
     private fun rebuildLibraryState() {
-        val includeDemo = store.appSettings.demoModeEnabled || (store.syncedTracks.isEmpty() && store.localTracks.isEmpty())
+        val curStore = store
+        val includeDemo = curStore.appSettings.demoModeEnabled || (curStore.syncedTracks.isEmpty() && curStore.localTracks.isEmpty())
         val artists = buildList {
-            addAll(store.syncedArtists)
+            addAll(curStore.syncedArtists)
             if (includeDemo) addAll(demoBundle.artists)
-        }
+        }.distinctBy { it.id }
         val albums = buildList {
-            addAll(store.syncedAlbums)
+            addAll(curStore.syncedAlbums)
             if (includeDemo) addAll(demoBundle.albums)
-        }
+        }.distinctBy { it.id }
         val tracks = buildList {
-            addAll(store.syncedTracks)
-            addAll(store.localTracks)
-            if (includeDemo) addAll(demoBundle.tracks)
-        }
+            addAll(curStore.syncedTracks)
+            addAll(curStore.localTracks)
+            if (includeDemo) addAll(demoTracksFlow.value)
+        }.distinctBy { it.id }
         val playlists = buildList {
-            addAll(store.syncedPlaylists)
+            addAll(curStore.syncedPlaylists)
             if (includeDemo) addAll(demoBundle.playlists)
-        }
+        }.distinctBy { it.id }
         val radios = buildList {
-            addAll(store.customRadioStations)
+            addAll(curStore.customRadioStations)
             if (includeDemo) {
                 demoBundle.radioStations.forEach { d ->
                     if (none { it.id == d.id }) add(d)
                 }
             }
-        }
-        val allEqProfiles = AutoEqCatalog.builtInProfiles + store.customEqProfiles
+        }.distinctBy { it.id }
+        val allEqProfiles = (AutoEqCatalog.builtInProfiles + curStore.customEqProfiles).distinctBy { it.id }
         val cacheBytes = platform.totalCacheSizeBytes()
         val net = _uiState.value.network
-        val effectiveOffline = computeEffectiveOffline(store.offlineSettings, net)
+        val effectiveOffline = computeEffectiveOffline(curStore.offlineSettings, net)
+        val tracksById = tracks.associateBy { it.id }
 
         _uiState.update { state ->
-            val currentTrack = state.currentTrack?.let { ct -> tracks.find { it.id == ct.id } ?: ct }
-            val updatedQueue = state.queue.map { q -> tracks.find { it.id == q.id } ?: q }
+            val currentTrack = state.currentTrack?.let { ct -> tracksById[ct.id] ?: ct }
+            val updatedQueue = state.queue.map { q -> tracksById[q.id] ?: q }
             state.copy(
-                appSettings = store.appSettings,
-                dspSettings = store.dspSettings,
-                offlineSettings = store.offlineSettings,
-                servers = store.servers,
+                appSettings = curStore.appSettings,
+                dspSettings = curStore.dspSettings,
+                offlineSettings = curStore.offlineSettings,
+                servers = curStore.servers,
                 artists = artists,
                 albums = albums,
                 tracks = tracks,
                 playlists = playlists,
-                smartPlaylists = store.smartPlaylists,
+                smartPlaylists = curStore.smartPlaylists,
                 radioStations = radios,
-                autoCacheRules = store.autoCacheRules,
+                autoCacheRules = curStore.autoCacheRules,
                 eqProfiles = allEqProfiles,
-                queueSnapshots = store.queueSnapshots,
-                bookmarks = store.bookmarks,
+                queueSnapshots = curStore.queueSnapshots,
+                bookmarks = curStore.bookmarks,
                 queue = updatedQueue,
                 cacheSizeBytes = cacheBytes,
                 isEffectiveOffline = effectiveOffline,
                 signalPath = DspPipeline64.buildSignalPath(
                     track = currentTrack,
-                    dsp = store.dspSettings,
+                    dsp = curStore.dspSettings,
                     outputType = state.playback.audioOutputType,
                     outputDeviceName = state.playback.audioOutputName,
                     isBitPerfect = state.playback.isBitPerfectActive,
@@ -260,6 +293,7 @@ class NavifoniumController(
 
     fun playTracks(tracks: List<Track>, startIndex: Int = 0, shuffle: Boolean = false) {
         if (tracks.isEmpty()) return
+        unshuffledQueue = if (shuffle) tracks else null
         val finalQueue = if (shuffle) tracks.shuffled() else tracks
         val safeIdx = if (shuffle) 0 else startIndex.coerceIn(0, finalQueue.lastIndex)
         _uiState.update { it.copy(queue = finalQueue, queueIndex = safeIdx, shuffleEnabled = shuffle) }
@@ -288,26 +322,42 @@ class NavifoniumController(
     }
 
     fun playNext(track: Track) {
+        var startedImmediately = false
         _uiState.update { state ->
-            if (state.queue.isEmpty()) return@update state
-            val list = state.queue.toMutableList()
-            val insertIdx = (state.queueIndex + 1).coerceIn(0, list.size)
-            list.add(insertIdx, track)
-            state.copy(queue = list)
+            if (state.queue.isEmpty()) {
+                startedImmediately = true
+                state.copy(queue = listOf(track), queueIndex = 0)
+            } else {
+                val list = state.queue.toMutableList()
+                val insertIdx = (state.queueIndex + 1).coerceIn(0, list.size)
+                list.add(insertIdx, track)
+                state.copy(queue = list)
+            }
         }
-        postStatus("Added next: ${track.title}")
+        if (startedImmediately) {
+            unshuffledQueue = null
+            startCurrentTrack(0L)
+        } else {
+            postStatus("Added next: ${track.title}")
+        }
     }
 
     fun addToQueue(track: Track) {
+        var startedImmediately = false
         _uiState.update { state ->
             if (state.queue.isEmpty()) {
+                startedImmediately = true
                 state.copy(queue = listOf(track), queueIndex = 0)
             } else {
                 state.copy(queue = state.queue + track)
             }
         }
-        if (_uiState.value.queue.size == 1) startCurrentTrack(0L)
-        else postStatus("Queued: ${track.title}")
+        if (startedImmediately) {
+            unshuffledQueue = null
+            startCurrentTrack(0L)
+        } else {
+            postStatus("Queued: ${track.title}")
+        }
     }
 
     fun jumpToQueueIndex(index: Int) {
@@ -318,10 +368,14 @@ class NavifoniumController(
     }
 
     fun removeFromQueue(index: Int) {
+        var wasCurrent = false
+        var becameEmpty = false
         _uiState.update { state ->
             if (index !in state.queue.indices) return@update state
+            wasCurrent = (index == state.queueIndex)
             val mutable = state.queue.toMutableList()
             mutable.removeAt(index)
+            becameEmpty = mutable.isEmpty()
             val newIndex = when {
                 mutable.isEmpty() -> -1
                 index < state.queueIndex -> state.queueIndex - 1
@@ -329,6 +383,14 @@ class NavifoniumController(
                 else -> state.queueIndex
             }
             state.copy(queue = mutable, queueIndex = newIndex)
+        }
+        when {
+            becameEmpty -> {
+                startTrackJob?.cancel()
+                platform.stop()
+                _uiState.update { it.copy(currentLyrics = null) }
+            }
+            wasCurrent -> startCurrentTrack(0L)
         }
     }
 
@@ -400,9 +462,20 @@ class NavifoniumController(
         _uiState.update { state ->
             val next = !state.shuffleEnabled
             if (next && state.queue.size > 1 && state.currentTrack != null) {
+                unshuffledQueue = state.queue
                 val cur = state.currentTrack!!
                 val rest = state.queue.filterIndexed { i, _ -> i != state.queueIndex }.shuffled()
                 state.copy(shuffleEnabled = true, queue = listOf(cur) + rest, queueIndex = 0)
+            } else if (!next) {
+                val restored = unshuffledQueue
+                unshuffledQueue = null
+                if (restored != null && state.currentTrack != null) {
+                    val curId = state.currentTrack!!.id
+                    val idx = restored.indexOfFirst { it.id == curId }.coerceAtLeast(0)
+                    state.copy(shuffleEnabled = false, queue = restored, queueIndex = idx)
+                } else {
+                    state.copy(shuffleEnabled = false)
+                }
             } else {
                 state.copy(shuffleEnabled = next)
             }
@@ -420,13 +493,33 @@ class NavifoniumController(
         }
     }
 
+    fun resolveTrackPlaybackUri(track: Track): String = resolvePlayableUri(track)
+
     private fun startCurrentTrack(startPositionMs: Long) {
         val track = _uiState.value.currentTrack ?: return
-        scope.launch {
+        startTrackJob?.cancel()
+        startTrackJob = scope.launch {
+            val isRemoteTrack = track.sourceType == SourceType.NAVIDROME ||
+                track.sourceType == SourceType.OPENSUBSONIC ||
+                track.sourceType == SourceType.RADIO
+            val hasLocalCache = !track.offlinePath.isNullOrBlank() && platform.fileExists(track.offlinePath)
+            if (_uiState.value.isEffectiveOffline && isRemoteTrack && !hasLocalCache) {
+                platform.stop()
+                postStatus("Offline mode: '${track.title}' is not cached locally")
+                return@launch
+            }
+
             val resolvedUri = resolvePlayableUri(track)
+            if (!isActive || _uiState.value.currentTrack?.id != track.id) return@launch
+            if (resolvedUri.isBlank()) {
+                postStatus("Cannot play '${track.title}': missing stream URI")
+                return@launch
+            }
+
             platform.updateDspSettings(store.dspSettings, track)
             platform.playTrack(track, resolvedUri, startPositionMs)
             loadLyricsForTrack(track)
+            if (!isActive || _uiState.value.currentTrack?.id != track.id) return@launch
             // Scrobble nowPlaying & save server playQueue for Navidrome/OpenSubsonic
             if (track.sourceType == SourceType.NAVIDROME || track.sourceType == SourceType.OPENSUBSONIC) {
                 val server = store.servers.find { it.id == track.serverId }
@@ -473,31 +566,29 @@ class NavifoniumController(
     private suspend fun loadLyricsForTrack(track: Track) {
         if (!track.lyricsText.isNullOrBlank()) {
             val parsed = LyricsParser.parse(track.id, track.lyricsText, source = if (track.sourceType == SourceType.DEMO) "Demo LRC" else "Cached LRC")
-            _uiState.update { it.copy(currentLyrics = parsed) }
+            if (_uiState.value.currentTrack?.id == track.id) {
+                _uiState.update { it.copy(currentLyrics = parsed) }
+            }
             return
         }
         val server = store.servers.find { it.id == track.serverId }
         if (server != null && !_uiState.value.isEffectiveOffline) {
             val remoteLyrics = subsonicClient.fetchLyrics(server, track)
             if (remoteLyrics != null && remoteLyrics.hasContent) {
-                _uiState.update { it.copy(currentLyrics = remoteLyrics) }
+                if (_uiState.value.currentTrack?.id == track.id) {
+                    _uiState.update { it.copy(currentLyrics = remoteLyrics) }
+                }
                 return
             }
         }
-        _uiState.update { it.copy(currentLyrics = LyricsData(track.id)) }
+        if (_uiState.value.currentTrack?.id == track.id) {
+            _uiState.update { it.copy(currentLyrics = LyricsData(track.id)) }
+        }
     }
 
     private fun recordTrackPlayed(track: Track) {
         val now = currentTimeMillis()
-        store = store.copy(
-            syncedTracks = store.syncedTracks.map {
-                if (it.id == track.id) it.copy(playCount = it.playCount + 1, lastPlayedEpochMs = now) else it
-            },
-            localTracks = store.localTracks.map {
-                if (it.id == track.id) it.copy(playCount = it.playCount + 1, lastPlayedEpochMs = now) else it
-            }
-        )
-        persistStore()
+        updateTrackInStore(track.id) { it.copy(playCount = it.playCount + 1, lastPlayedEpochMs = now) }
         rebuildLibraryState()
 
         val server = store.servers.find { it.id == track.serverId }
@@ -518,7 +609,7 @@ class NavifoniumController(
             currentIndex = state.queueIndex.coerceAtLeast(0),
             positionMs = state.playback.positionMs
         )
-        store = store.copy(queueSnapshots = listOf(snap) + store.queueSnapshots)
+        updateStore { it.copy(queueSnapshots = listOf(snap) + it.queueSnapshots) }
         persistStore()
         rebuildLibraryState()
         postStatus("Saved queue snapshot: ${snap.name}")
@@ -527,15 +618,19 @@ class NavifoniumController(
     fun restoreQueueSnapshot(snapshot: QueueSnapshot) {
         val allById = _uiState.value.tracks.associateBy { it.id }
         val restored = snapshot.trackIds.mapNotNull { allById[it] }
-        if (restored.isEmpty()) return
+        if (restored.isEmpty()) {
+            postStatus("Snapshot tracks are no longer in library")
+            return
+        }
         val idx = snapshot.currentIndex.coerceIn(0, restored.lastIndex)
-        _uiState.update { it.copy(queue = restored, queueIndex = idx) }
+        unshuffledQueue = null
+        _uiState.update { it.copy(queue = restored, queueIndex = idx, shuffleEnabled = false) }
         startCurrentTrack(snapshot.positionMs)
         postStatus("Restored queue: ${snapshot.name}")
     }
 
     fun deleteQueueSnapshot(id: String) {
-        store = store.copy(queueSnapshots = store.queueSnapshots.filterNot { it.id == id })
+        updateStore { it.copy(queueSnapshots = it.queueSnapshots.filterNot { s -> s.id == id }) }
         persistStore()
         rebuildLibraryState()
     }
@@ -550,20 +645,24 @@ class NavifoniumController(
             positionMs = state.playback.positionMs,
             comment = comment.ifBlank { "${track.artist} — ${formatMs(state.playback.positionMs)}" }
         )
-        store = store.copy(bookmarks = listOf(bm) + store.bookmarks)
+        updateStore { it.copy(bookmarks = listOf(bm) + it.bookmarks) }
         persistStore()
         rebuildLibraryState()
         postStatus("Bookmark saved at ${formatMs(bm.positionMs)}")
     }
 
     fun jumpToBookmark(bookmark: Bookmark) {
-        val track = _uiState.value.tracks.find { it.id == bookmark.trackId } ?: return
-        _uiState.update { it.copy(queue = listOf(track), queueIndex = 0) }
+        val track = _uiState.value.tracks.find { it.id == bookmark.trackId } ?: run {
+            postStatus("Bookmarked track is not in current library")
+            return
+        }
+        unshuffledQueue = null
+        _uiState.update { it.copy(queue = listOf(track), queueIndex = 0, shuffleEnabled = false) }
         startCurrentTrack(bookmark.positionMs)
     }
 
     fun deleteBookmark(id: String) {
-        store = store.copy(bookmarks = store.bookmarks.filterNot { it.id == id })
+        updateStore { it.copy(bookmarks = it.bookmarks.filterNot { b -> b.id == id }) }
         persistStore()
         rebuildLibraryState()
     }
@@ -613,11 +712,14 @@ class NavifoniumController(
     }
 
     private fun updateTrackInStore(trackId: String, transform: (Track) -> Track) {
-        store = store.copy(
-            syncedTracks = store.syncedTracks.map { if (it.id == trackId) transform(it) else it },
-            localTracks = store.localTracks.map { if (it.id == trackId) transform(it) else it }
-        )
-        // Also update demo tracks in current UI state immediately
+        updateStore { cur ->
+            cur.copy(
+                syncedTracks = cur.syncedTracks.map { if (it.id == trackId) transform(it) else it },
+                localTracks = cur.localTracks.map { if (it.id == trackId) transform(it) else it }
+            )
+        }
+        // Keep demo track edits (stars, ratings, play count, cache path) across rebuildLibraryState()
+        demoTracksFlow.update { list -> list.map { if (it.id == trackId) transform(it) else it } }
         _uiState.update { state ->
             state.copy(
                 tracks = state.tracks.map { if (it.id == trackId) transform(it) else it },
@@ -630,8 +732,7 @@ class NavifoniumController(
     // ==================== 64-BIT DSP & AUTOEQ ====================
 
     fun updateDspSettings(transform: (DspSettings) -> DspSettings) {
-        val updated = transform(store.dspSettings)
-        store = store.copy(dspSettings = updated)
+        val updated = updateStore { it.copy(dspSettings = transform(it.dspSettings)) }.dspSettings
         persistStore()
         platform.updateDspSettings(updated, _uiState.value.currentTrack)
         rebuildLibraryState()
@@ -655,29 +756,35 @@ class NavifoniumController(
 
     fun importAutoEqProfile(name: String, rawText: String): Boolean {
         val parsed = AutoEqCatalog.parseAutoEqText(name, rawText) ?: return false
-        store = store.copy(customEqProfiles = listOf(parsed) + store.customEqProfiles.filterNot { it.id == parsed.id })
+        updateStore { cur ->
+            cur.copy(customEqProfiles = listOf(parsed) + cur.customEqProfiles.filterNot { it.id == parsed.id })
+        }
         persistStore()
         applyEqProfile(parsed)
         return true
     }
 
     private fun tryAutoSwitchEqProfile(deviceName: String) {
-        val allProfiles = AutoEqCatalog.builtInProfiles + store.customEqProfiles
-        val mappedId = store.dspSettings.deviceProfileMappings[deviceName]
+        val curStore = store
+        val allProfiles = AutoEqCatalog.builtInProfiles + curStore.customEqProfiles
+        val mappedId = curStore.dspSettings.deviceProfileMappings[deviceName]
         val matched = allProfiles.find { it.id == mappedId }
             ?: allProfiles.find { p ->
                 !p.deviceMatchName.isNullOrBlank() && deviceName.contains(p.deviceMatchName, ignoreCase = true)
             }
-        if (matched != null && matched.id != store.dspSettings.activeProfileId) {
-            store = store.copy(
-                dspSettings = store.dspSettings.copy(
-                    activeProfileId = matched.id,
-                    preampDb = matched.preampDb,
-                    eqMode = matched.mode,
-                    bands = matched.bands
+        if (matched != null && matched.id != curStore.dspSettings.activeProfileId) {
+            val updatedDsp = updateStore { cur ->
+                cur.copy(
+                    dspSettings = cur.dspSettings.copy(
+                        activeProfileId = matched.id,
+                        preampDb = matched.preampDb,
+                        eqMode = matched.mode,
+                        bands = matched.bands
+                    )
                 )
-            )
-            platform.updateDspSettings(store.dspSettings, _uiState.value.currentTrack)
+            }.dspSettings
+            persistStore()
+            platform.updateDspSettings(updatedDsp, _uiState.value.currentTrack)
             rebuildLibraryState()
             postStatus("AutoEQ switched → ${matched.name}")
         }
@@ -686,29 +793,53 @@ class NavifoniumController(
     // ==================== SERVERS, LOCAL SCAN & RADIO ====================
 
     fun addOrUpdateServer(server: ServerConfig, syncImmediately: Boolean = true) {
-        val normalized = server.copy(baseUrl = subsonicClient.normalizeBaseUrl(server.baseUrl))
-        val updated = store.servers.filterNot { it.id == normalized.id } + normalized
-        store = store.copy(servers = updated)
+        val normalized = server.copy(
+            name = server.name.trim().ifBlank { "Navidrome" },
+            baseUrl = subsonicClient.normalizeBaseUrl(server.baseUrl),
+            username = server.username.trim(),
+            apiKey = server.apiKey.trim()
+        )
+        if (normalized.baseUrl.isBlank()) {
+            postStatus("Server URL cannot be empty")
+            return
+        }
+        updateStore { cur ->
+            cur.copy(servers = cur.servers.filterNot { it.id == normalized.id } + normalized)
+        }
         persistStore()
         rebuildLibraryState()
         if (syncImmediately) syncServer(normalized.id)
     }
 
     fun deleteServer(serverId: String) {
-        store = store.copy(
-            servers = store.servers.filterNot { it.id == serverId },
-            syncedArtists = store.syncedArtists.filterNot { it.serverId == serverId },
-            syncedAlbums = store.syncedAlbums.filterNot { it.serverId == serverId },
-            syncedTracks = store.syncedTracks.filterNot { it.serverId == serverId },
-            syncedPlaylists = store.syncedPlaylists.filterNot { it.serverId == serverId }
-        )
+        val playingFromDeleted = _uiState.value.currentTrack?.serverId == serverId
+        updateStore { cur ->
+            cur.copy(
+                servers = cur.servers.filterNot { it.id == serverId },
+                syncedArtists = cur.syncedArtists.filterNot { it.serverId == serverId },
+                syncedAlbums = cur.syncedAlbums.filterNot { it.serverId == serverId },
+                syncedTracks = cur.syncedTracks.filterNot { it.serverId == serverId },
+                syncedPlaylists = cur.syncedPlaylists.filterNot { it.serverId == serverId },
+                customRadioStations = cur.customRadioStations.filterNot { it.serverId == serverId }
+            )
+        }
+        if (playingFromDeleted) {
+            startTrackJob?.cancel()
+            platform.stop()
+            _uiState.update { it.copy(queue = it.queue.filterNot { t -> t.serverId == serverId }, queueIndex = -1, currentLyrics = null) }
+        }
         persistStore()
         rebuildLibraryState()
     }
 
     fun testServerConnection(server: ServerConfig, onResult: (Result<String>) -> Unit) {
         scope.launch {
-            val res = subsonicClient.ping(server)
+            val normalized = server.copy(baseUrl = subsonicClient.normalizeBaseUrl(server.baseUrl))
+            val res = if (normalized.baseUrl.isBlank()) {
+                Result.failure(IllegalArgumentException("Server URL is empty"))
+            } else {
+                subsonicClient.ping(normalized)
+            }
             withContext(Dispatchers.Main) { onResult(res) }
         }
     }
@@ -722,36 +853,43 @@ class NavifoniumController(
         scope.launch {
             _uiState.update { it.copy(isSyncing = true) }
             var totalTracks = 0
+            val errors = mutableListOf<String>()
             for (srv in targets) {
                 val res = subsonicClient.syncFullLibrary(srv)
                 res.onSuccess { bundle ->
-                    // Preserve offline paths for already cached tracks
-                    val existingOffline = store.syncedTracks.associateBy { it.id }
-                    val mergedTracks = bundle.tracks.map { t ->
-                        val prev = existingOffline[t.id]
-                        if (prev != null && prev.offlineStatus == OfflineStatus.CACHED) {
-                            t.copy(offlineStatus = prev.offlineStatus, offlinePath = prev.offlinePath)
-                        } else t
+                    updateStore { cur ->
+                        // Preserve offline paths for already cached tracks
+                        val existingOffline = cur.syncedTracks.associateBy { it.id }
+                        val mergedTracks = bundle.tracks.map { t ->
+                            val prev = existingOffline[t.id]
+                            if (prev != null && prev.offlineStatus == OfflineStatus.CACHED && !prev.offlinePath.isNullOrBlank() && platform.fileExists(prev.offlinePath)) {
+                                t.copy(offlineStatus = prev.offlineStatus, offlinePath = prev.offlinePath)
+                            } else t
+                        }
+                        totalTracks += mergedTracks.size
+                        cur.copy(
+                            servers = cur.servers.map {
+                                if (it.id == srv.id) it.copy(lastSyncEpochMs = currentTimeMillis(), serverVersion = bundle.serverVersion) else it
+                            },
+                            syncedArtists = cur.syncedArtists.filterNot { it.serverId == srv.id } + bundle.artists,
+                            syncedAlbums = cur.syncedAlbums.filterNot { it.serverId == srv.id } + bundle.albums,
+                            syncedTracks = cur.syncedTracks.filterNot { it.serverId == srv.id } + mergedTracks,
+                            syncedPlaylists = cur.syncedPlaylists.filterNot { it.serverId == srv.id } + bundle.playlists,
+                            customRadioStations = cur.customRadioStations.filterNot { it.serverId == srv.id } + bundle.radioStations
+                        )
                     }
-                    totalTracks += mergedTracks.size
-                    store = store.copy(
-                        servers = store.servers.map {
-                            if (it.id == srv.id) it.copy(lastSyncEpochMs = currentTimeMillis(), serverVersion = bundle.serverVersion) else it
-                        },
-                        syncedArtists = store.syncedArtists.filterNot { it.serverId == srv.id } + bundle.artists,
-                        syncedAlbums = store.syncedAlbums.filterNot { it.serverId == srv.id } + bundle.albums,
-                        syncedTracks = store.syncedTracks.filterNot { it.serverId == srv.id } + mergedTracks,
-                        syncedPlaylists = store.syncedPlaylists.filterNot { it.serverId == srv.id } + bundle.playlists,
-                        customRadioStations = store.customRadioStations.filterNot { it.serverId == srv.id } + bundle.radioStations
-                    )
                 }.onFailure { err ->
-                    postStatus("Sync error (${srv.name}): ${err.message}")
+                    errors += "${srv.name}: ${err.message}"
                 }
             }
             persistStore()
             rebuildLibraryState()
             _uiState.update { it.copy(isSyncing = false) }
-            if (totalTracks > 0) postStatus("Synced $totalTracks tracks from ${targets.size} server(s)")
+            when {
+                errors.isNotEmpty() && totalTracks == 0 -> postStatus("Sync error (${errors.joinToString("; ")})")
+                errors.isNotEmpty() -> postStatus("Synced $totalTracks tracks (${errors.size} server error(s))")
+                else -> postStatus("Synced $totalTracks tracks from ${targets.size} server(s)")
+            }
         }
     }
 
@@ -759,7 +897,7 @@ class NavifoniumController(
         scope.launch {
             _uiState.update { it.copy(isScanningLocal = true) }
             val scanned = runCatching { platform.scanLocalAudio(customFolderPath) }.getOrDefault(emptyList())
-            store = store.copy(localTracks = scanned)
+            updateStore { it.copy(localTracks = scanned) }
             persistStore()
             rebuildLibraryState()
             _uiState.update { it.copy(isScanningLocal = false) }
@@ -777,14 +915,14 @@ class NavifoniumController(
             genre = genre.trim().ifBlank { "Internet Radio" },
             isFavorite = true
         )
-        store = store.copy(customRadioStations = listOf(station) + store.customRadioStations)
+        updateStore { it.copy(customRadioStations = listOf(station) + it.customRadioStations) }
         persistStore()
         rebuildLibraryState()
         postStatus("Added radio: ${station.name}")
     }
 
     fun deleteRadioStation(id: String) {
-        store = store.copy(customRadioStations = store.customRadioStations.filterNot { it.id == id })
+        updateStore { it.copy(customRadioStations = it.customRadioStations.filterNot { r -> r.id == id }) }
         persistStore()
         rebuildLibraryState()
     }
@@ -792,14 +930,14 @@ class NavifoniumController(
     // ==================== SMART PLAYLISTS & PERSONAL MIXES ====================
 
     fun saveSmartPlaylist(sp: SmartPlaylist) {
-        store = store.copy(smartPlaylists = store.smartPlaylists.filterNot { it.id == sp.id } + sp)
+        updateStore { it.copy(smartPlaylists = it.smartPlaylists.filterNot { existing -> existing.id == sp.id } + sp) }
         persistStore()
         rebuildLibraryState()
         postStatus("Saved Smart Playlist: ${sp.name}")
     }
 
     fun deleteSmartPlaylist(id: String) {
-        store = store.copy(smartPlaylists = store.smartPlaylists.filterNot { it.id == id })
+        updateStore { it.copy(smartPlaylists = it.smartPlaylists.filterNot { sp -> sp.id == id }) }
         persistStore()
         rebuildLibraryState()
     }
@@ -818,9 +956,24 @@ class NavifoniumController(
     // ==================== OFFLINE CACHE & AUTO-RULES ====================
 
     fun updateOfflineSettings(transform: (OfflineSettings) -> OfflineSettings) {
-        store = store.copy(offlineSettings = transform(store.offlineSettings))
+        updateStore { it.copy(offlineSettings = transform(it.offlineSettings)) }
         persistStore()
         rebuildLibraryState()
+    }
+
+    fun onOfflineDownloadResult(trackId: String, destinationPath: String, success: Boolean, errorMessage: String? = null) {
+        if (success && platform.fileExists(destinationPath)) {
+            updateTrackInStore(trackId) { it.copy(offlineStatus = OfflineStatus.CACHED, offlinePath = destinationPath) }
+            rebuildLibraryState()
+            val title = _uiState.value.tracks.find { it.id == trackId }?.title ?: "Track"
+            postStatus("Cached offline: $title")
+        } else {
+            updateTrackInStore(trackId) { it.copy(offlineStatus = OfflineStatus.FAILED) }
+            rebuildLibraryState()
+            if (!errorMessage.isNullOrBlank()) {
+                postStatus("Offline download failed: $errorMessage")
+            }
+        }
     }
 
     fun downloadTrackOffline(track: Track) {
@@ -835,17 +988,24 @@ class NavifoniumController(
                 postStatus("Cached offline: ${track.title}")
                 return@launch
             }
+            if (track.sourceType == SourceType.LOCAL || track.sourceType == SourceType.RADIO) {
+                return@launch
+            }
+            val off = store.offlineSettings
+            if (off.wifiOnlyDownload && !_uiState.value.network.isWifi) {
+                postStatus("Wi-Fi only download is enabled — connect to Wi-Fi first")
+                return@launch
+            }
             val server = store.servers.find { it.id == track.serverId } ?: return@launch
-            val transcode = store.offlineSettings.cacheTranscode
+            val transcode = off.cacheTranscode
             val ext = if (transcode.format == TranscodeFormat.ORIGINAL) track.format.lowercase().ifBlank { "flac" } else transcode.format.extension
-            val dest = platform.offlineCacheFilePath(track.id.replace(':', '_'), ext)
+            val dest = platform.offlineCacheFilePath(track.id.replace(':', '_').replace('/', '_'), ext)
             val url = subsonicClient.buildStreamUrl(server, track.remoteId, transcode)
 
             updateTrackInStore(track.id) { it.copy(offlineStatus = OfflineStatus.DOWNLOADING) }
-            val scheduled = platform.scheduleBackgroundDownload(track, url, dest)
+            val scheduled = platform.scheduleBackgroundDownload(track, url, dest, wifiOnly = off.wifiOnlyDownload)
             if (scheduled) {
-                // Platform worker handles it or completed synchronously
-                if (platform.fileExists(dest)) {
+                if (platform.fileExists(dest) && platform.fileSizeBytes(dest) > 0L) {
                     updateTrackInStore(track.id) { it.copy(offlineStatus = OfflineStatus.CACHED, offlinePath = dest) }
                 }
             } else {
@@ -853,8 +1013,10 @@ class NavifoniumController(
                     val bytes = subsonicClient.downloadBytes(url)
                     platform.writeBinaryFile(dest, bytes)
                     updateTrackInStore(track.id) { it.copy(offlineStatus = OfflineStatus.CACHED, offlinePath = dest) }
-                }.onFailure {
+                    postStatus("Cached offline: ${track.title}")
+                }.onFailure { err ->
                     updateTrackInStore(track.id) { it.copy(offlineStatus = OfflineStatus.FAILED) }
+                    postStatus("Download failed (${track.title}): ${err.message}")
                 }
             }
             rebuildLibraryState()
@@ -862,18 +1024,23 @@ class NavifoniumController(
     }
 
     fun downloadTracksOffline(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        if (store.offlineSettings.wifiOnlyDownload && !_uiState.value.network.isWifi && tracks.any { it.sourceType == SourceType.NAVIDROME || it.sourceType == SourceType.OPENSUBSONIC }) {
+            postStatus("Wi-Fi only download is enabled — connect to Wi-Fi first")
+            return
+        }
         tracks.forEach { downloadTrackOffline(it) }
         postStatus("Queued ${tracks.size} track(s) for offline cache")
     }
 
     fun saveAutoCacheRule(rule: AutoCacheRule) {
-        store = store.copy(autoCacheRules = store.autoCacheRules.filterNot { it.id == rule.id } + rule)
+        updateStore { it.copy(autoCacheRules = it.autoCacheRules.filterNot { r -> r.id == rule.id } + rule) }
         persistStore()
         rebuildLibraryState()
     }
 
     fun deleteAutoCacheRule(id: String) {
-        store = store.copy(autoCacheRules = store.autoCacheRules.filterNot { it.id == id })
+        updateStore { it.copy(autoCacheRules = it.autoCacheRules.filterNot { r -> r.id == id }) }
         persistStore()
         rebuildLibraryState()
     }
@@ -916,9 +1083,12 @@ class NavifoniumController(
 
     fun clearOfflineCache() {
         platform.clearOfflineCacheFiles()
-        store = store.copy(
-            syncedTracks = store.syncedTracks.map { it.copy(offlineStatus = OfflineStatus.NONE, offlinePath = null) }
-        )
+        updateStore { cur ->
+            cur.copy(
+                syncedTracks = cur.syncedTracks.map { it.copy(offlineStatus = OfflineStatus.NONE, offlinePath = null) }
+            )
+        }
+        demoTracksFlow.update { list -> list.map { it.copy(offlinePath = null) } }
         persistStore()
         rebuildLibraryState()
         postStatus("Offline cache cleared")
@@ -936,12 +1106,21 @@ class NavifoniumController(
 
     fun selectCastDevice(device: CastDevice?) {
         scope.launch {
+            val wasPlaying = _uiState.value.playback.isPlaying
+            val curTrack = _uiState.value.currentTrack
+            val curPos = _uiState.value.playback.positionMs
             if (device == null || device.protocol == CastProtocol.LOCAL_DEVICE) {
                 platform.disconnectCast()
                 postStatus("Switched to local audio output")
+                if (wasPlaying && curTrack != null) {
+                    startCurrentTrack(curPos)
+                }
             } else {
                 platform.connectCastDevice(device)
                 postStatus("Connected to ${device.name} (${device.protocol.name})")
+                if (curTrack != null && (wasPlaying || _uiState.value.playback.currentTrackId != null)) {
+                    startCurrentTrack(curPos)
+                }
             }
         }
     }
@@ -949,9 +1128,9 @@ class NavifoniumController(
     // ==================== APP SETTINGS, UI CUSTOMIZATION & JSON BACKUP ====================
 
     fun updateAppSettings(transform: (AppSettings) -> AppSettings) {
-        val next = transform(store.appSettings)
-        val langChanged = next.languageCode != store.appSettings.languageCode
-        store = store.copy(appSettings = next)
+        val prevLang = store.appSettings.languageCode
+        val next = updateStore { it.copy(appSettings = transform(it.appSettings)) }.appSettings
+        val langChanged = next.languageCode != prevLang
         persistStore()
         if (langChanged) platform.applySystemLanguage(next.languageCode)
         rebuildLibraryState()
@@ -979,33 +1158,36 @@ class NavifoniumController(
     }
 
     fun exportBackupJson(includePasswords: Boolean = false): String {
+        val curStore = store
         val backup = FullSettingsBackup(
-            appSettings = store.appSettings,
-            dspSettings = store.dspSettings,
-            offlineSettings = store.offlineSettings,
-            smartPlaylists = store.smartPlaylists,
-            autoCacheRules = store.autoCacheRules,
-            customEqProfiles = store.customEqProfiles,
-            radioStations = store.customRadioStations,
-            servers = store.servers.map { if (includePasswords) it else it.copy(password = "", apiKey = "") }
+            appSettings = curStore.appSettings,
+            dspSettings = curStore.dspSettings,
+            offlineSettings = curStore.offlineSettings,
+            smartPlaylists = curStore.smartPlaylists,
+            autoCacheRules = curStore.autoCacheRules,
+            customEqProfiles = curStore.customEqProfiles,
+            radioStations = curStore.customRadioStations,
+            servers = curStore.servers.map { if (includePasswords) it else it.copy(password = "", apiKey = "") }
         )
         return json.encodeToString(backup)
     }
 
     fun importBackupJson(rawJson: String): Result<Unit> = runCatching {
         val backup = json.decodeFromString<FullSettingsBackup>(rawJson)
-        store = store.copy(
-            appSettings = backup.appSettings,
-            dspSettings = backup.dspSettings,
-            offlineSettings = backup.offlineSettings,
-            smartPlaylists = backup.smartPlaylists.ifEmpty { store.smartPlaylists },
-            autoCacheRules = backup.autoCacheRules,
-            customEqProfiles = backup.customEqProfiles,
-            customRadioStations = backup.radioStations,
-            servers = if (backup.servers.isNotEmpty()) backup.servers else store.servers
-        )
+        val updated = updateStore { cur ->
+            cur.copy(
+                appSettings = backup.appSettings,
+                dspSettings = backup.dspSettings,
+                offlineSettings = backup.offlineSettings,
+                smartPlaylists = backup.smartPlaylists.ifEmpty { cur.smartPlaylists },
+                autoCacheRules = backup.autoCacheRules,
+                customEqProfiles = backup.customEqProfiles,
+                customRadioStations = backup.radioStations,
+                servers = if (backup.servers.isNotEmpty()) backup.servers else cur.servers
+            )
+        }
         persistStore()
-        platform.updateDspSettings(store.dspSettings, _uiState.value.currentTrack)
+        platform.updateDspSettings(updated.dspSettings, _uiState.value.currentTrack)
         rebuildLibraryState()
         postStatus("Settings restored from JSON backup")
     }

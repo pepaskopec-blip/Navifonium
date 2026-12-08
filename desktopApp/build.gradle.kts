@@ -45,7 +45,7 @@ compose.desktop {
                 "jdk.unsupported"
             )
             packageName = "Navifonium"
-            packageVersion = "1.0.0"
+            packageVersion = "1.0.1"
             description = "Multiplatform Navidrome & OpenSubsonic audiophile music player"
             vendor = "Navifonium"
 

@@ -1,9 +1,12 @@
 package com.navifonium.android.audio
 
 import android.content.Intent
+import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
@@ -12,10 +15,11 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.navifonium.android.NavifoniumAndroidApp
+import java.io.File
 
 /**
  * Media3 MediaLibraryService providing background playback notifications, lock-screen controls,
- * Bluetooth AVRCP metadata, AND full Android Auto browsable library & voice search.
+ * Bluetooth AVRCP metadata & skip controls, AND full Android Auto browsable library.
  */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaLibraryService() {
@@ -25,9 +29,10 @@ class PlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         val app = application as NavifoniumAndroidApp
-        val player = app.androidBridge.exoPlayer
+        val basePlayer = app.androidBridge.exoPlayer
+        val queuePlayer = QueueForwardingPlayer(basePlayer, app)
 
-        mediaLibrarySession = MediaLibrarySession.Builder(this, player, AutoLibraryCallback(app))
+        mediaLibrarySession = MediaLibrarySession.Builder(this, queuePlayer, AutoLibraryCallback(app))
             .build()
     }
 
@@ -45,6 +50,56 @@ class PlaybackService : MediaLibraryService() {
         mediaLibrarySession?.release()
         mediaLibrarySession = null
         super.onDestroy()
+    }
+
+    /**
+     * Bridges Media3 notification / lock-screen / Bluetooth / Android Auto skip commands
+     * to NavifoniumController's multi-track queue (since ExoPlayer holds one resolved track at a time).
+     */
+    private class QueueForwardingPlayer(
+        player: Player,
+        private val app: NavifoniumAndroidApp
+    ) : ForwardingPlayer(player) {
+
+        override fun getAvailableCommands(): Player.Commands {
+            return super.getAvailableCommands().buildUpon()
+                .add(COMMAND_SEEK_TO_NEXT)
+                .add(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                .add(COMMAND_SEEK_TO_PREVIOUS)
+                .add(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .build()
+        }
+
+        override fun isCommandAvailable(command: Int): Boolean = when (command) {
+            COMMAND_SEEK_TO_NEXT,
+            COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+            COMMAND_SEEK_TO_PREVIOUS,
+            COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> app.controller.uiState.value.queue.isNotEmpty()
+            else -> super.isCommandAvailable(command)
+        }
+
+        override fun hasNextMediaItem(): Boolean {
+            val st = app.controller.uiState.value
+            return st.queue.isNotEmpty() && (st.queueIndex + 1 < st.queue.size || st.repeatMode == com.navifonium.shared.state.RepeatMode.ALL)
+        }
+
+        override fun hasPreviousMediaItem(): Boolean = app.controller.uiState.value.queue.isNotEmpty()
+
+        override fun seekToNext() {
+            app.controller.nextTrack()
+        }
+
+        override fun seekToNextMediaItem() {
+            app.controller.nextTrack()
+        }
+
+        override fun seekToPrevious() {
+            app.controller.previousTrack()
+        }
+
+        override fun seekToPreviousMediaItem() {
+            app.controller.previousTrack()
+        }
     }
 
     private class AutoLibraryCallback(
@@ -132,13 +187,21 @@ class PlaybackService : MediaLibraryService() {
             val resolved = mediaItems.map { item ->
                 val track = state.tracks.find { it.id == item.mediaId }
                 if (track != null) {
-                    app.controller.playTrack(track)
-                    playableTrack(track)
+                    val uriStr = app.controller.resolveTrackPlaybackUri(track)
+                    val uri = if (uriStr.startsWith("http", true) || uriStr.startsWith("content://", true)) {
+                        Uri.parse(uriStr)
+                    } else {
+                        Uri.fromFile(File(uriStr))
+                    }
+                    playableTrack(track, uri)
                 } else {
                     val radioId = item.mediaId.removePrefix("radio:")
                     val station = state.radioStations.find { it.id == radioId }
-                    if (station != null) app.controller.playRadioStation(station)
-                    item
+                    if (station != null) {
+                        item.buildUpon().setUri(station.streamUrl).build()
+                    } else {
+                        item
+                    }
                 }
             }.toMutableList()
             return Futures.immediateFuture(resolved)
@@ -156,18 +219,31 @@ class PlaybackService : MediaLibraryService() {
                         .build()
                 ).build()
 
-        private fun playableTrack(track: com.navifonium.shared.domain.model.Track): MediaItem =
-            MediaItem.Builder()
+        private fun playableTrack(
+            track: com.navifonium.shared.domain.model.Track,
+            resolvedUri: Uri? = null
+        ): MediaItem {
+            val builder = MediaItem.Builder()
                 .setMediaId(track.id)
-                .setUri(track.offlinePath ?: track.streamUrl)
                 .setMediaMetadata(
                     MediaMetadata.Builder()
                         .setTitle(track.title)
                         .setArtist(track.artist)
                         .setAlbumTitle(track.album)
+                        .setArtworkUri(track.coverArtUrl?.takeIf { it.isNotBlank() }?.let(Uri::parse))
                         .setIsBrowsable(false)
                         .setIsPlayable(true)
                         .build()
-                ).build()
+                )
+            if (resolvedUri != null) {
+                builder.setUri(resolvedUri)
+            } else if (!track.offlinePath.isNullOrBlank()) {
+                val p = track.offlinePath!!
+                builder.setUri(if (p.startsWith("content://", true)) Uri.parse(p) else Uri.fromFile(File(p)))
+            } else if (track.streamUrl.isNotBlank()) {
+                builder.setUri(track.streamUrl)
+            }
+            return builder.build()
+        }
     }
 }

@@ -18,6 +18,7 @@ import com.navifonium.shared.domain.model.*
 import com.navifonium.shared.platform.currentTimeMillis
 import com.navifonium.shared.state.NavifoniumController
 import com.navifonium.shared.state.NavifoniumUiState
+import com.navifonium.shared.ui.components.trackTextInputFocus
 import com.navifonium.shared.ui.i18n.AppStrings
 
 @Composable
@@ -134,11 +135,11 @@ private fun SmartPlaylistEditorDialog(
     onDelete: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var name by remember { mutableStateOf(initial.name) }
-    var matchMode by remember { mutableStateOf(initial.matchMode) }
-    var sortBy by remember { mutableStateOf(initial.sortBy) }
-    var limitStr by remember { mutableStateOf(initial.limit.toString()) }
-    var rules by remember { mutableStateOf(initial.rules) }
+    var name by remember(initial.id) { mutableStateOf(initial.name) }
+    var matchMode by remember(initial.id) { mutableStateOf(initial.matchMode) }
+    var sortBy by remember(initial.id) { mutableStateOf(initial.sortBy) }
+    var limitStr by remember(initial.id) { mutableStateOf(initial.limit.toString()) }
+    var rules by remember(initial.id) { mutableStateOf(initial.rules) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -149,7 +150,13 @@ private fun SmartPlaylistEditorDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 item {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().trackTextInputFocus()
+                    )
                 }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -164,7 +171,7 @@ private fun SmartPlaylistEditorDialog(
                             onValueChange = { limitStr = it.filter { c -> c.isDigit() } },
                             label = { Text("Limit") },
                             singleLine = true,
-                            modifier = Modifier.width(100.dp)
+                            modifier = Modifier.width(100.dp).trackTextInputFocus()
                         )
                         var sortExpanded by remember { mutableStateOf(false) }
                         Box(Modifier.weight(1f)) {
@@ -180,7 +187,7 @@ private fun SmartPlaylistEditorDialog(
                     }
                 }
                 items(rules.indices.toList()) { idx ->
-                    val rule = rules[idx]
+                    val rule = rules.getOrNull(idx) ?: return@items
                     ElevatedCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -190,7 +197,9 @@ private fun SmartPlaylistEditorDialog(
                                     DropdownMenu(expanded = fExp, onDismissRequest = { fExp = false }) {
                                         SmartRuleField.entries.forEach { f ->
                                             DropdownMenuItem(text = { Text(f.name) }, onClick = {
-                                                rules = rules.toMutableList().also { it[idx] = rule.copy(field = f) }
+                                                rules = rules.toMutableList().also { list ->
+                                                    if (idx in list.indices) list[idx] = list[idx].copy(field = f)
+                                                }
                                                 fExp = false
                                             })
                                         }
@@ -202,24 +211,36 @@ private fun SmartPlaylistEditorDialog(
                                     DropdownMenu(expanded = oExp, onDismissRequest = { oExp = false }) {
                                         SmartRuleOperator.entries.forEach { op ->
                                             DropdownMenuItem(text = { Text(op.name) }, onClick = {
-                                                rules = rules.toMutableList().also { it[idx] = rule.copy(operator = op) }
+                                                rules = rules.toMutableList().also { list ->
+                                                    if (idx in list.indices) list[idx] = list[idx].copy(operator = op)
+                                                }
                                                 oExp = false
                                             })
                                         }
                                     }
                                 }
                                 Spacer(Modifier.weight(1f))
-                                IconButton(onClick = { rules = rules.toMutableList().also { it.removeAt(idx) } }) {
+                                IconButton(onClick = {
+                                    rules = rules.toMutableList().also { list ->
+                                        if (idx in list.indices) list.removeAt(idx)
+                                    }
+                                }) {
                                     Icon(Icons.Rounded.Close, null)
                                 }
                             }
-                            OutlinedTextField(
-                                value = rule.value,
-                                onValueChange = { v -> rules = rules.toMutableList().also { it[idx] = rule.copy(value = v) } },
-                                label = { Text("Value") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            if (rule.operator != SmartRuleOperator.IS_TRUE && rule.operator != SmartRuleOperator.IS_FALSE) {
+                                OutlinedTextField(
+                                    value = rule.value,
+                                    onValueChange = { v ->
+                                        rules = rules.toMutableList().also { list ->
+                                            if (idx in list.indices) list[idx] = list[idx].copy(value = v)
+                                        }
+                                    },
+                                    label = { Text("Value") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth().trackTextInputFocus()
+                                )
+                            }
                         }
                     }
                 }

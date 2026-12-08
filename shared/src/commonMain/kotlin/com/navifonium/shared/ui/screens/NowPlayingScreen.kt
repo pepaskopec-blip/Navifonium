@@ -7,7 +7,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -28,6 +30,7 @@ import com.navifonium.shared.state.RepeatMode
 import com.navifonium.shared.ui.components.ArtworkBox
 import com.navifonium.shared.ui.components.SignalPathDialog
 import com.navifonium.shared.ui.components.SleepTimerDialog
+import com.navifonium.shared.ui.components.trackTextInputFocus
 import com.navifonium.shared.ui.i18n.AppStrings
 
 private enum class NowPlayingTab { PLAYER, LYRICS, QUEUE, BOOKMARKS }
@@ -117,146 +120,161 @@ fun NowPlayingScreen(
                     NowPlayingTab.PLAYER -> {
                         val duration = state.playback.durationMs.coerceAtLeast(track.durationMs).coerceAtLeast(1L)
                         val position = state.playback.positionMs.coerceIn(0L, duration)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 24.dp, vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Spacer(Modifier.height(4.dp))
-                            ArtworkBox(
-                                title = track.album,
-                                imageUrl = track.coverArtUrl,
-                                accentArgb = albumAccent,
-                                size = 260.dp,
-                                cornerRadius = 24.dp
-                            )
+                        var isSeeking by remember(track.id) { mutableStateOf(false) }
+                        var seekPreviewMs by remember(track.id) { mutableStateOf(position) }
+                        val displayedPos = if (isSeeking) seekPreviewMs.coerceIn(0L, duration) else position
 
-                            // Track title, artist, tech badge & 5-star rating
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = track.title,
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    IconButton(onClick = { controller.toggleTrackStarred(track) }) {
-                                        Icon(
-                                            if (track.starred) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                            null,
-                                            tint = if (track.starred) Color(0xFFF43F5E) else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                Text(track.artist, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                                Spacer(Modifier.height(6.dp))
-                                // Interactive 5-star rating + tech badge
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                        shape = RoundedCornerShape(8.dp),
-                                        modifier = Modifier.clickable { showSignalPath = true }
-                                    ) {
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val artworkSize = (maxHeight * 0.36f).coerceIn(140.dp, 260.dp)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)
+                            ) {
+                                ArtworkBox(
+                                    title = track.album,
+                                    imageUrl = track.coverArtUrl,
+                                    accentArgb = albumAccent,
+                                    size = artworkSize,
+                                    cornerRadius = 24.dp
+                                )
+
+                                // Track title, artist, tech badge & 5-star rating
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(
-                                            text = "${track.techBadge}${if (state.dspSettings.enabled) " • 64-bit DSP" else ""}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            text = track.title,
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
                                         )
-                                    }
-                                    Row {
-                                        for (star in 1..5) {
+                                        IconButton(onClick = { controller.toggleTrackStarred(track) }) {
                                             Icon(
-                                                imageVector = if (star <= track.rating) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                                contentDescription = "Rate $star",
-                                                tint = Color(0xFFF59E0B),
-                                                modifier = Modifier
-                                                    .size(22.dp)
-                                                    .clickable { controller.setTrackRating(track, if (track.rating == star) 0 else star) }
+                                                if (track.starred) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                                null,
+                                                tint = if (track.starred) Color(0xFFF43F5E) else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                     }
+                                    Text(track.artist, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.height(6.dp))
+                                    // Interactive 5-star rating + tech badge
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            shape = RoundedCornerShape(8.dp),
+                                            modifier = Modifier.clickable { showSignalPath = true }
+                                        ) {
+                                            Text(
+                                                text = "${track.techBadge}${if (state.dspSettings.enabled) " • 64-bit DSP" else ""}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                        Row {
+                                            for (star in 1..5) {
+                                                Icon(
+                                                    imageVector = if (star <= track.rating) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                                    contentDescription = "Rate $star",
+                                                    tint = Color(0xFFF59E0B),
+                                                    modifier = Modifier
+                                                        .size(22.dp)
+                                                        .clickable { controller.setTrackRating(track, if (track.rating == star) 0 else star) }
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
-                            }
 
-                            // Seek bar
-                            Column(Modifier.fillMaxWidth()) {
-                                Slider(
-                                    value = position.toFloat(),
-                                    onValueChange = { controller.seekTo(it.toLong()) },
-                                    valueRange = 0f..duration.toFloat()
-                                )
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(NavifoniumController.formatMs(position), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(NavifoniumController.formatMs(duration), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-
-                            // Primary transport controls
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                IconButton(onClick = { controller.toggleShuffle() }) {
-                                    Icon(
-                                        Icons.Rounded.Shuffle,
-                                        null,
-                                        tint = if (state.shuffleEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                // Seek bar (only commits seek on drag release to avoid spamming ffmpeg/ExoPlayer/UPnP)
+                                Column(Modifier.fillMaxWidth()) {
+                                    Slider(
+                                        value = displayedPos.toFloat().coerceIn(0f, duration.toFloat()),
+                                        onValueChange = { v ->
+                                            isSeeking = true
+                                            seekPreviewMs = v.toLong().coerceIn(0L, duration)
+                                        },
+                                        onValueChangeFinished = {
+                                            val target = seekPreviewMs
+                                            isSeeking = false
+                                            controller.seekTo(target)
+                                        },
+                                        valueRange = 0f..duration.toFloat()
                                     )
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(NavifoniumController.formatMs(displayedPos), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(NavifoniumController.formatMs(duration), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
-                                IconButton(onClick = { controller.previousTrack() }, modifier = Modifier.size(48.dp)) {
-                                    Icon(Icons.Rounded.SkipPrevious, null, modifier = Modifier.size(34.dp))
-                                }
-                                FilledIconButton(
-                                    onClick = { controller.togglePlayPause() },
-                                    modifier = Modifier.size(68.dp)
+
+                                // Primary transport controls
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        if (state.playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        null,
-                                        modifier = Modifier.size(36.dp)
-                                    )
+                                    IconButton(onClick = { controller.toggleShuffle() }) {
+                                        Icon(
+                                            Icons.Rounded.Shuffle,
+                                            null,
+                                            tint = if (state.shuffleEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(onClick = { controller.previousTrack() }, modifier = Modifier.size(48.dp)) {
+                                        Icon(Icons.Rounded.SkipPrevious, null, modifier = Modifier.size(34.dp))
+                                    }
+                                    FilledIconButton(
+                                        onClick = { controller.togglePlayPause() },
+                                        modifier = Modifier.size(68.dp)
+                                    ) {
+                                        Icon(
+                                            if (state.playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            null,
+                                            modifier = Modifier.size(36.dp)
+                                        )
+                                    }
+                                    IconButton(onClick = { controller.nextTrack() }, modifier = Modifier.size(48.dp)) {
+                                        Icon(Icons.Rounded.SkipNext, null, modifier = Modifier.size(34.dp))
+                                    }
+                                    IconButton(onClick = { controller.cycleRepeatMode() }) {
+                                        Icon(
+                                            imageVector = if (state.repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                                            contentDescription = "Repeat",
+                                            tint = if (state.repeatMode != RepeatMode.OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
-                                IconButton(onClick = { controller.nextTrack() }, modifier = Modifier.size(48.dp)) {
-                                    Icon(Icons.Rounded.SkipNext, null, modifier = Modifier.size(34.dp))
-                                }
-                                IconButton(onClick = { controller.cycleRepeatMode() }) {
-                                    Icon(
-                                        imageVector = if (state.repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                                        contentDescription = "Repeat",
-                                        tint = if (state.repeatMode != RepeatMode.OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
 
-                            // Secondary Symfonium action row
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceEvenly
-                            ) {
-                                IconButton(onClick = onOpenDsp) {
-                                    Icon(Icons.Rounded.Equalizer, contentDescription = strings.dspEq, tint = if (state.dspSettings.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                IconButton(onClick = { showSleepTimer = true }) {
-                                    Icon(Icons.Rounded.Bedtime, contentDescription = strings.sleepTimer, tint = if (state.sleepTimerRemainingSec != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                IconButton(onClick = { controller.saveBookmark() }) {
-                                    Icon(Icons.Rounded.BookmarkAdd, contentDescription = strings.addBookmark)
-                                }
-                                IconButton(onClick = { controller.playPersonalMix(PersonalMixType.INSTANT_MIX, track) }) {
-                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = strings.instantMix)
-                                }
-                                IconButton(onClick = { controller.downloadTrackOffline(track) }) {
-                                    Icon(
-                                        if (track.isOfflineAvailable) Icons.Rounded.OfflinePin else Icons.Rounded.DownloadForOffline,
-                                        contentDescription = strings.downloadOffline,
-                                        tint = if (track.isOfflineAvailable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                // Secondary Symfonium action row
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceEvenly
+                                ) {
+                                    IconButton(onClick = onOpenDsp) {
+                                        Icon(Icons.Rounded.Equalizer, contentDescription = strings.dspEq, tint = if (state.dspSettings.enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    IconButton(onClick = { showSleepTimer = true }) {
+                                        Icon(Icons.Rounded.Bedtime, contentDescription = strings.sleepTimer, tint = if (state.sleepTimerRemainingSec != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    IconButton(onClick = { controller.saveBookmark() }) {
+                                        Icon(Icons.Rounded.BookmarkAdd, contentDescription = strings.addBookmark)
+                                    }
+                                    IconButton(onClick = { controller.playPersonalMix(PersonalMixType.INSTANT_MIX, track) }) {
+                                        Icon(Icons.Rounded.AutoAwesome, contentDescription = strings.instantMix)
+                                    }
+                                    IconButton(onClick = { controller.downloadTrackOffline(track) }) {
+                                        Icon(
+                                            if (track.isOfflineAvailable) Icons.Rounded.OfflinePin else Icons.Rounded.DownloadForOffline,
+                                            contentDescription = strings.downloadOffline,
+                                            tint = if (track.isOfflineAvailable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -399,7 +417,7 @@ fun NowPlayingScreen(
         AlertDialog(
             onDismissRequest = { showSaveSnapshot = false },
             title = { Text(strings.saveSnapshot) },
-            text = { OutlinedTextField(value = snapName, onValueChange = { snapName = it }, singleLine = true) },
+            text = { OutlinedTextField(value = snapName, onValueChange = { snapName = it }, singleLine = true, modifier = Modifier.trackTextInputFocus()) },
             confirmButton = {
                 Button(onClick = { controller.saveQueueSnapshot(snapName); showSaveSnapshot = false }) { Text(strings.save) }
             },

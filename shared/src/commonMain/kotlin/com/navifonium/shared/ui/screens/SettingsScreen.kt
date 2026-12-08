@@ -3,11 +3,13 @@ package com.navifonium.shared.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -17,12 +19,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.navifonium.shared.domain.model.*
 import com.navifonium.shared.platform.currentTimeMillis
 import com.navifonium.shared.platform.platformName
 import com.navifonium.shared.state.NavifoniumController
 import com.navifonium.shared.state.NavifoniumUiState
+import com.navifonium.shared.ui.components.trackTextInputFocus
 import com.navifonium.shared.ui.i18n.AppStrings
 import com.navifonium.shared.ui.theme.AccentPaletteSwatches
 
@@ -34,6 +39,7 @@ fun SettingsScreen(
     onOpenDsp: () -> Unit
 ) {
     var showAddServer by remember { mutableStateOf(false) }
+    var editingServer by remember { mutableStateOf<ServerConfig?>(null) }
     var showBackupDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -73,6 +79,7 @@ fun SettingsScreen(
                                 leadingContent = { Icon(Icons.Rounded.Dns, null, tint = MaterialTheme.colorScheme.primary) },
                                 trailingContent = {
                                     Row {
+                                        IconButton(onClick = { editingServer = srv }) { Icon(Icons.Rounded.Edit, null) }
                                         IconButton(onClick = { controller.syncServer(srv.id) }) { Icon(Icons.Rounded.Sync, null) }
                                         IconButton(onClick = { controller.deleteServer(srv.id) }) { Icon(Icons.Rounded.Delete, null) }
                                     }
@@ -115,7 +122,10 @@ fun SettingsScreen(
                     Text(strings.settingsAppearance, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
 
                     // Theme Mode
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
                         ThemeMode.entries.forEach { mode ->
                             FilterChip(
                                 selected = state.appSettings.themeMode == mode,
@@ -199,11 +209,15 @@ fun SettingsScreen(
         }
     }
 
-    if (showAddServer) {
+    if (showAddServer || editingServer != null) {
         AddServerDialog(
+            existing = editingServer,
             strings = strings,
             controller = controller,
-            onDismiss = { showAddServer = false }
+            onDismiss = {
+                showAddServer = false
+                editingServer = null
+            }
         )
     }
 
@@ -221,7 +235,7 @@ fun SettingsScreen(
                         label = { Text("Settings JSON") },
                         minLines = 8,
                         maxLines = 12,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().trackTextInputFocus()
                     )
                     feedback?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall) }
                 }
@@ -239,64 +253,129 @@ fun SettingsScreen(
 
 @Composable
 private fun AddServerDialog(
+    existing: ServerConfig? = null,
     strings: AppStrings,
     controller: NavifoniumController,
     onDismiss: () -> Unit
 ) {
-    var name by remember { mutableStateOf("My Navidrome") }
-    var url by remember { mutableStateOf("https://music.example.com") }
-    var username by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var apiKey by remember { mutableStateOf("") }
-    var sourceType by remember { mutableStateOf(SourceType.NAVIDROME) }
+    var name by remember(existing?.id) { mutableStateOf(existing?.name ?: "My Navidrome") }
+    var url by remember(existing?.id) { mutableStateOf(existing?.baseUrl ?: "https://music.example.com") }
+    var username by remember(existing?.id) { mutableStateOf(existing?.username ?: "") }
+    var password by remember(existing?.id) { mutableStateOf(existing?.password ?: "") }
+    var apiKey by remember(existing?.id) { mutableStateOf(existing?.apiKey ?: "") }
+    var showPassword by remember { mutableStateOf(false) }
+    var sourceType by remember(existing?.id) { mutableStateOf(existing?.sourceType ?: SourceType.NAVIDROME) }
     var testStatus by remember { mutableStateOf<String?>(null) }
+    var testFailed by remember { mutableStateOf(false) }
+
+    val canSave = url.isNotBlank() && (username.isNotBlank() || apiKey.isNotBlank())
 
     fun buildConfig() = ServerConfig(
-        id = "srv_${currentTimeMillis()}",
-        name = name.ifBlank { "Navidrome" },
-        baseUrl = url,
-        username = username,
+        id = existing?.id ?: "srv_${currentTimeMillis()}",
+        name = name.trim().ifBlank { "Navidrome" },
+        baseUrl = url.trim(),
+        username = username.trim(),
         password = password,
-        apiKey = apiKey,
+        apiKey = apiKey.trim(),
         sourceType = sourceType,
         isEnabled = true,
-        isPrimary = true
+        isPrimary = existing?.isPrimary ?: true
     )
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(strings.settingsAddServer) },
+        title = { Text(if (existing == null) strings.settingsAddServer else existing.name) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = sourceType == SourceType.NAVIDROME, onClick = { sourceType = SourceType.NAVIDROME }, label = { Text("Navidrome") })
                     FilterChip(selected = sourceType == SourceType.OPENSUBSONIC, onClick = { sourceType = SourceType.OPENSUBSONIC }, label = { Text("OpenSubsonic") })
                 }
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Server Name") }, singleLine = true)
-                OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("Server URL (http/https)") }, singleLine = true)
-                OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("Username") }, singleLine = true)
-                OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password (MD5+Salt auth)") }, singleLine = true)
-                OutlinedTextField(value = apiKey, onValueChange = { apiKey = it }, label = { Text("OpenSubsonic API Key (optional)") }, singleLine = true)
-                OutlinedButton(
-                    onClick = {
-                        testStatus = "Testing…"
-                        controller.testServerConnection(buildConfig()) { res ->
-                            testStatus = res.fold(
-                                onSuccess = { "Connected: $it" },
-                                onFailure = { "Failed: ${it.message}" }
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Server Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().trackTextInputFocus()
+                )
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text("Server URL (http/https)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().trackTextInputFocus()
+                )
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text("Username") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().trackTextInputFocus()
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Password (MD5+Salt auth)") },
+                    singleLine = true,
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = "Toggle password visibility"
                             )
                         }
                     },
+                    modifier = Modifier.fillMaxWidth().trackTextInputFocus()
+                )
+                OutlinedTextField(
+                    value = apiKey,
+                    onValueChange = { apiKey = it },
+                    label = { Text("OpenSubsonic API Key (optional)") },
+                    singleLine = true,
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth().trackTextInputFocus()
+                )
+                OutlinedButton(
+                    onClick = {
+                        testStatus = "Testing…"
+                        testFailed = false
+                        controller.testServerConnection(buildConfig()) { res ->
+                            res.fold(
+                                onSuccess = {
+                                    testFailed = false
+                                    testStatus = "Connected: $it"
+                                },
+                                onFailure = {
+                                    testFailed = true
+                                    testStatus = "Failed: ${it.message}"
+                                }
+                            )
+                        }
+                    },
+                    enabled = canSave,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text(strings.testConnection) }
-                testStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                testStatus?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (testFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         },
         confirmButton = {
-            Button(onClick = {
-                controller.addOrUpdateServer(buildConfig(), syncImmediately = true)
-                onDismiss()
-            }) { Text(strings.save) }
+            Button(
+                onClick = {
+                    controller.addOrUpdateServer(buildConfig(), syncImmediately = true)
+                    onDismiss()
+                },
+                enabled = canSave
+            ) { Text(strings.save) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(strings.cancel) } }
     )

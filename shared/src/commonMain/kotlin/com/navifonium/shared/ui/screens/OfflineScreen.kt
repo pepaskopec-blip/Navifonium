@@ -1,8 +1,10 @@
 package com.navifonium.shared.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -16,6 +18,7 @@ import com.navifonium.shared.domain.model.*
 import com.navifonium.shared.platform.currentTimeMillis
 import com.navifonium.shared.state.NavifoniumController
 import com.navifonium.shared.state.NavifoniumUiState
+import com.navifonium.shared.ui.components.trackTextInputFocus
 import com.navifonium.shared.ui.i18n.AppStrings
 import kotlin.math.roundToInt
 
@@ -27,7 +30,13 @@ fun OfflineScreen(
 ) {
     val off = state.offlineSettings
     var showAddRule by remember { mutableStateOf(false) }
-    var homeSsidInput by remember(off.homeWifiSsids) { mutableStateOf(off.homeWifiSsids.joinToString(", ")) }
+    var homeSsidInput by remember { mutableStateOf(off.homeWifiSsids.joinToString(", ")) }
+    LaunchedEffect(off.homeWifiSsids) {
+        val parsedLocal = homeSsidInput.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        if (parsedLocal != off.homeWifiSsids) {
+            homeSsidInput = off.homeWifiSsids.joinToString(", ")
+        }
+    }
 
     val usedMb = (state.cacheSizeBytes / (1024.0 * 1024.0) * 10.0).roundToInt() / 10.0
     val progress = (usedMb / off.maxCacheSizeMb.coerceAtLeast(1)).toFloat().coerceIn(0f, 1f)
@@ -84,7 +93,7 @@ fun OfflineScreen(
                             },
                             label = { Text("Home Wi-Fi SSIDs (comma-separated)") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().trackTextInputFocus()
                         )
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -156,19 +165,73 @@ fun OfflineScreen(
     if (showAddRule) {
         var name by remember { mutableStateOf("Top Rated Offline") }
         var type by remember { mutableStateOf(AutoCacheRuleType.TOP_RATED) }
+        var selectedTargetId by remember { mutableStateOf<String?>(null) }
         var limit by remember { mutableStateOf("50") }
         AlertDialog(
             onDismissRequest = { showAddRule = false },
             title = { Text("New Auto-Offline Rule") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Rule Name") }, singleLine = true)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        AutoCacheRuleType.entries.take(3).forEach { t ->
-                            FilterChip(selected = type == t, onClick = { type = t }, label = { Text(t.name) })
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Rule Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().trackTextInputFocus()
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
+                        AutoCacheRuleType.entries.forEach { t ->
+                            FilterChip(
+                                selected = type == t,
+                                onClick = {
+                                    type = t
+                                    selectedTargetId = when (t) {
+                                        AutoCacheRuleType.SMART_PLAYLIST -> state.smartPlaylists.firstOrNull()?.id
+                                        AutoCacheRuleType.PLAYLIST -> state.playlists.firstOrNull()?.id
+                                        else -> null
+                                    }
+                                },
+                                label = { Text(t.name.replace('_', ' ')) }
+                            )
                         }
                     }
-                    OutlinedTextField(value = limit, onValueChange = { limit = it.filter { c -> c.isDigit() } }, label = { Text("Limit count") }, singleLine = true)
+                    if (type == AutoCacheRuleType.SMART_PLAYLIST && state.smartPlaylists.isNotEmpty()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.horizontalScroll(rememberScrollState())
+                        ) {
+                            state.smartPlaylists.forEach { sp ->
+                                FilterChip(
+                                    selected = selectedTargetId == sp.id,
+                                    onClick = { selectedTargetId = sp.id },
+                                    label = { Text(sp.name) }
+                                )
+                            }
+                        }
+                    } else if (type == AutoCacheRuleType.PLAYLIST && state.playlists.isNotEmpty()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.horizontalScroll(rememberScrollState())
+                        ) {
+                            state.playlists.forEach { pl ->
+                                FilterChip(
+                                    selected = selectedTargetId == pl.id,
+                                    onClick = { selectedTargetId = pl.id },
+                                    label = { Text(pl.name) }
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = limit,
+                        onValueChange = { limit = it.filter { c -> c.isDigit() } },
+                        label = { Text("Limit count") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().trackTextInputFocus()
+                    )
                 }
             },
             confirmButton = {
@@ -178,7 +241,8 @@ fun OfflineScreen(
                             id = "ac_${currentTimeMillis()}",
                             name = name.ifBlank { type.name },
                             type = type,
-                            limitCount = limit.toIntOrNull() ?: 50,
+                            targetId = selectedTargetId,
+                            limitCount = (limit.toIntOrNull() ?: 50).coerceAtLeast(1),
                             enabled = true
                         )
                     )
@@ -198,7 +262,10 @@ private fun TranscodeProfileSelector(
 ) {
     Column {
         Text(label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState())
+        ) {
             TranscodeFormat.entries.forEach { fmt ->
                 FilterChip(
                     selected = profile.format == fmt,

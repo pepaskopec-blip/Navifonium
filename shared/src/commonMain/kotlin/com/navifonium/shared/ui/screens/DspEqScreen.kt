@@ -2,10 +2,12 @@ package com.navifonium.shared.ui.screens
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -24,6 +26,7 @@ import com.navifonium.shared.domain.model.*
 import com.navifonium.shared.dsp.DspPipeline64
 import com.navifonium.shared.state.NavifoniumController
 import com.navifonium.shared.state.NavifoniumUiState
+import com.navifonium.shared.ui.components.trackTextInputFocus
 import com.navifonium.shared.ui.i18n.AppStrings
 import kotlin.math.ln
 import kotlin.math.pow
@@ -131,9 +134,9 @@ fun DspEqScreen(
                         Text(formatDb(dsp.preampDb), color = MaterialTheme.colorScheme.primary)
                     }
                     Slider(
-                        value = dsp.preampDb.toFloat(),
-                        onValueChange = { v -> controller.updateDspSettings { it.copy(preampDb = v.toDouble()) } },
-                        valueRange = -12f..12f
+                        value = dsp.preampDb.toFloat().coerceIn(-18f, 18f),
+                        onValueChange = { v -> controller.updateDspSettings { it.copy(preampDb = (v * 10f).roundToInt() / 10.0) } },
+                        valueRange = -18f..18f
                     )
                     HorizontalDivider(Modifier.padding(vertical = 4.dp))
                     dsp.bands.forEachIndexed { idx, band ->
@@ -141,15 +144,17 @@ fun DspEqScreen(
                             val freqLabel = if (band.frequencyHz >= 1000) "${(band.frequencyHz / 100.0).roundToInt() / 10.0}k" else "${band.frequencyHz.roundToInt()}"
                             Text(freqLabel, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(46.dp))
                             Slider(
-                                value = band.gainDb.toFloat(),
+                                value = band.gainDb.toFloat().coerceIn(-18f, 18f),
                                 onValueChange = { g ->
                                     controller.updateDspSettings { cur ->
                                         val updated = cur.bands.toMutableList()
-                                        updated[idx] = band.copy(gainDb = (g * 10f).roundToInt() / 10.0)
+                                        if (idx in updated.indices) {
+                                            updated[idx] = updated[idx].copy(gainDb = (g * 10f).roundToInt() / 10.0)
+                                        }
                                         cur.copy(bands = updated, activeProfileId = "custom")
                                     }
                                 },
-                                valueRange = -12f..12f,
+                                valueRange = -18f..18f,
                                 modifier = Modifier.weight(1f)
                             )
                             Text(formatDb(band.gainDb), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(50.dp))
@@ -191,7 +196,10 @@ fun DspEqScreen(
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     // ReplayGain
                     Text(strings.dspReplayGain, fontWeight = FontWeight.SemiBold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
                         ReplayGainMode.entries.forEach { mode ->
                             FilterChip(
                                 selected = dsp.replayGainMode == mode,
@@ -207,7 +215,7 @@ fun DspEqScreen(
                         Text("${dsp.crossfadeMs / 1000}s", color = MaterialTheme.colorScheme.primary)
                     }
                     Slider(
-                        value = (dsp.crossfadeMs / 1000f),
+                        value = (dsp.crossfadeMs / 1000f).coerceIn(0f, 12f),
                         onValueChange = { s -> controller.updateDspSettings { it.copy(crossfadeMs = s.roundToInt() * 1000) } },
                         valueRange = 0f..12f,
                         steps = 11
@@ -219,7 +227,7 @@ fun DspEqScreen(
                         Text("${(dsp.playbackSpeed * 100).roundToInt() / 100.0}x", color = MaterialTheme.colorScheme.primary)
                     }
                     Slider(
-                        value = dsp.playbackSpeed,
+                        value = dsp.playbackSpeed.coerceIn(0.5f, 2.5f),
                         onValueChange = { v -> controller.updateDspSettings { it.copy(playbackSpeed = (v * 20f).roundToInt() / 20f) } },
                         valueRange = 0.5f..2.5f
                     )
@@ -228,7 +236,7 @@ fun DspEqScreen(
                         Text("${(dsp.playbackPitch * 100).roundToInt() / 100.0}x", color = MaterialTheme.colorScheme.primary)
                     }
                     Slider(
-                        value = dsp.playbackPitch,
+                        value = dsp.playbackPitch.coerceIn(0.5f, 2.0f),
                         onValueChange = { v -> controller.updateDspSettings { it.copy(playbackPitch = (v * 20f).roundToInt() / 20f) } },
                         valueRange = 0.5f..2.0f
                     )
@@ -239,7 +247,7 @@ fun DspEqScreen(
                         Text("${(dsp.balance * 100).roundToInt()}%", color = MaterialTheme.colorScheme.primary)
                     }
                     Slider(
-                        value = dsp.balance,
+                        value = dsp.balance.coerceIn(-1f, 1f),
                         onValueChange = { v -> controller.updateDspSettings { it.copy(balance = v) } },
                         valueRange = -1f..1f
                     )
@@ -269,19 +277,38 @@ fun DspEqScreen(
                 """.trimIndent()
             )
         }
+        var importError by remember { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { showAutoEqImport = false },
             title = { Text(strings.dspImportAutoEq) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = profileName, onValueChange = { profileName = it }, label = { Text("Profile Name") }, singleLine = true)
-                    OutlinedTextField(value = rawText, onValueChange = { rawText = it }, label = { Text("ParametricEQ.txt") }, minLines = 5, maxLines = 8)
+                    OutlinedTextField(
+                        value = profileName,
+                        onValueChange = { profileName = it },
+                        label = { Text("Profile Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().trackTextInputFocus()
+                    )
+                    OutlinedTextField(
+                        value = rawText,
+                        onValueChange = { rawText = it; importError = null },
+                        label = { Text("ParametricEQ.txt") },
+                        minLines = 5,
+                        maxLines = 8,
+                        modifier = Modifier.fillMaxWidth().trackTextInputFocus()
+                    )
+                    importError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             },
             confirmButton = {
                 Button(onClick = {
                     if (controller.importAutoEqProfile(profileName, rawText)) {
                         showAutoEqImport = false
+                    } else {
+                        importError = "No valid AutoEQ 'Filter N: ON PK/LSC/HSC ...' lines found."
                     }
                 }) { Text(strings.save) }
             },

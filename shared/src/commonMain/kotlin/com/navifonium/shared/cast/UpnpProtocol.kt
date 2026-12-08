@@ -33,15 +33,20 @@ object UpnpProtocol {
         val friendlyName = extractXmlTag(xml, "friendlyName") ?: return null
         val manufacturer = extractXmlTag(xml, "manufacturer").orEmpty()
         val udn = extractXmlTag(xml, "UDN") ?: locationUrl
+        val urlBase = extractXmlTag(xml, "URLBase")?.takeIf { it.startsWith("http", ignoreCase = true) } ?: locationUrl
 
-        // Find AVTransport service controlURL
-        val avTransportBlock = Regex(
-            """<service>.*?AVTransport:1.*?</service>""",
+        // Match each <service>...</service> block individually so we never span across sibling services
+        val serviceRegex = Regex(
+            """<service\b[^>]*>(.*?)</service>""",
             setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
-        ).find(xml)?.value ?: return null
+        )
+        val avTransportBlock = serviceRegex.findAll(xml)
+            .map { it.value }
+            .firstOrNull { it.contains("AVTransport:1", ignoreCase = true) }
+            ?: return null
 
         val rawControlUrl = extractXmlTag(avTransportBlock, "controlURL") ?: return null
-        val resolvedControlUrl = resolveUrl(locationUrl, rawControlUrl)
+        val resolvedControlUrl = resolveUrl(urlBase, rawControlUrl)
 
         return CastDevice(
             id = "upnp:$udn",
@@ -53,13 +58,23 @@ object UpnpProtocol {
     }
 
     fun resolveUrl(baseUrl: String, relativeOrAbsolute: String): String {
-        if (relativeOrAbsolute.startsWith("http://", true) || relativeOrAbsolute.startsWith("https://", true)) {
-            return relativeOrAbsolute
+        val trimmed = relativeOrAbsolute.trim()
+        if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+            return trimmed
         }
-        val schemeEnd = baseUrl.indexOf("://")
-        val hostEnd = if (schemeEnd >= 0) baseUrl.indexOf('/', schemeEnd + 3) else -1
-        val origin = if (hostEnd > 0) baseUrl.substring(0, hostEnd) else baseUrl.trimEnd('/')
-        return if (relativeOrAbsolute.startsWith("/")) "$origin$relativeOrAbsolute" else "$origin/$relativeOrAbsolute"
+        val cleanBase = baseUrl.trim().substringBefore('#').substringBefore('?')
+        val schemeEnd = cleanBase.indexOf("://")
+        val hostEnd = if (schemeEnd >= 0) cleanBase.indexOf('/', schemeEnd + 3) else -1
+        val origin = if (hostEnd > 0) cleanBase.substring(0, hostEnd) else cleanBase.trimEnd('/')
+        if (trimmed.startsWith("/")) {
+            return "$origin$trimmed"
+        }
+        val baseDir = if (hostEnd > 0) {
+            cleanBase.substring(0, cleanBase.lastIndexOf('/') + 1)
+        } else {
+            "$origin/"
+        }
+        return "$baseDir$trimmed"
     }
 
     private fun extractXmlTag(xml: String, tag: String): String? {

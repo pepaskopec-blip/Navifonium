@@ -180,28 +180,30 @@ object AutoEqCatalog {
     fun parseAutoEqText(name: String, rawText: String, id: String = "custom_${name.hashCode()}"): EqProfile? {
         var preamp = 0.0
         val bands = mutableListOf<EqBand>()
-        val preampRegex = Regex("""Preamp:\s*([+-]?\d+(?:\.\d+)?)\s*dB""", RegexOption.IGNORE_CASE)
+        val preampRegex = Regex("""Preamp:\s*([+-]?\d+(?:[.,]\d+)?)\s*dB""", RegexOption.IGNORE_CASE)
         val filterRegex = Regex(
-            """Filter\s+\d+:\s+(ON|OFF)\s+(PK|LSC|HSC|LP|HP)\s+Fc\s+(\d+(?:\.\d+)?)\s*Hz\s+Gain\s+([+-]?\d+(?:\.\d+)?)\s*dB\s+Q\s+(\d+(?:\.\d+)?)""",
+            """Filter\s+\d+:\s+(ON|OFF)\s+(PK|LSC|LS|HSC|HS|LPQ|LP|HPQ|HP)\s+Fc\s+(\d+(?:[.,]\d+)?)\s*Hz(?:\s+Gain\s+([+-]?\d+(?:[.,]\d+)?)\s*dB)?(?:\s+Q\s+(\d+(?:[.,]\d+)?))?""",
             RegexOption.IGNORE_CASE
         )
 
         rawText.lineSequence().forEach { line ->
             preampRegex.find(line)?.let { m ->
-                preamp = m.groupValues[1].toDoubleOrNull() ?: preamp
+                preamp = m.groupValues[1].replace(',', '.').toDoubleOrNull() ?: preamp
             }
             filterRegex.find(line)?.let { m ->
                 val enabled = m.groupValues[1].equals("ON", ignoreCase = true)
-                val type = when (m.groupValues[2].uppercase()) {
-                    "LSC" -> EqFilterType.LOW_SHELF
-                    "HSC" -> EqFilterType.HIGH_SHELF
-                    "LP" -> EqFilterType.LOW_PASS
-                    "HP" -> EqFilterType.HIGH_PASS
+                val code = m.groupValues[2].uppercase()
+                val type = when (code) {
+                    "LSC", "LS" -> EqFilterType.LOW_SHELF
+                    "HSC", "HS" -> EqFilterType.HIGH_SHELF
+                    "LP", "LPQ" -> EqFilterType.LOW_PASS
+                    "HP", "HPQ" -> EqFilterType.HIGH_PASS
                     else -> EqFilterType.PEAKING
                 }
-                val fc = m.groupValues[3].toDoubleOrNull() ?: return@forEach
-                val gain = m.groupValues[4].toDoubleOrNull() ?: 0.0
-                val q = m.groupValues[5].toDoubleOrNull() ?: 1.41
+                val fc = m.groupValues[3].replace(',', '.').toDoubleOrNull() ?: return@forEach
+                val gain = m.groupValues[4].replace(',', '.').toDoubleOrNull() ?: 0.0
+                val defaultQ = if (type == EqFilterType.PEAKING) 1.41 else 0.71
+                val q = m.groupValues[5].replace(',', '.').toDoubleOrNull() ?: defaultQ
                 bands += EqBand(frequencyHz = fc, gainDb = gain, q = q, filterType = type, enabled = enabled)
             }
         }

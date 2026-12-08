@@ -105,16 +105,20 @@ object SmartPlaylistEngine {
             PersonalMixType.INSTANT_MIX -> {
                 if (seedTrack == null) allTracks.shuffled().take(limit)
                 else {
-                    val scored = allTracks.filter { it.id != seedTrack.id }.sortedByDescending { candidate ->
-                        var score = Random.nextDouble(0.0, 2.5)
-                        if (candidate.genre.equals(seedTrack.genre, true) && candidate.genre.isNotBlank()) score += 4.0
-                        if (candidate.mood.equals(seedTrack.mood, true) && candidate.mood.isNotBlank()) score += 3.0
-                        if (candidate.artist.equals(seedTrack.artist, true)) score += 2.0
-                        if (candidate.bpm > 0 && seedTrack.bpm > 0 && abs(candidate.bpm - seedTrack.bpm) <= 15) score += 2.0
-                        if (candidate.starred) score += 1.0
-                        score
-                    }
-                    listOf(seedTrack) + scored.take(limit - 1)
+                    val scored = allTracks
+                        .filter { it.id != seedTrack.id }
+                        .map { candidate ->
+                            var score = Random.nextDouble(0.0, 2.5)
+                            if (candidate.genre.equals(seedTrack.genre, true) && candidate.genre.isNotBlank()) score += 4.0
+                            if (candidate.mood.equals(seedTrack.mood, true) && candidate.mood.isNotBlank()) score += 3.0
+                            if (candidate.artist.equals(seedTrack.artist, true)) score += 2.0
+                            if (candidate.bpm > 0 && seedTrack.bpm > 0 && abs(candidate.bpm - seedTrack.bpm) <= 15) score += 2.0
+                            if (candidate.starred) score += 1.0
+                            candidate to score
+                        }
+                        .sortedByDescending { it.second }
+                        .map { it.first }
+                    listOf(seedTrack) + scored.take((limit - 1).coerceAtLeast(0))
                 }
             }
             PersonalMixType.FORGOTTEN_GEMS -> allTracks

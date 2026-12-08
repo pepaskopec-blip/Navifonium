@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -29,6 +30,40 @@ import com.navifonium.shared.state.NavifoniumController
 import com.navifonium.shared.state.NavifoniumUiState
 import com.navifonium.shared.ui.i18n.AppStrings
 import kotlin.math.abs
+
+/**
+ * Tracks whether any text input currently holds focus so global keyboard shortcuts (e.g. Spacebar
+ * play/pause on Desktop) never hijack typing inside search bars or dialogs.
+ */
+object TextInputFocusTracker {
+    private var focusedCount = 0
+    val isAnyTextInputFocused: Boolean get() = focusedCount > 0
+
+    fun onFocusChange(wasFocused: Boolean, isFocused: Boolean) {
+        if (!wasFocused && isFocused) focusedCount++
+        else if (wasFocused && !isFocused) focusedCount = (focusedCount - 1).coerceAtLeast(0)
+    }
+}
+
+@Composable
+fun Modifier.trackTextInputFocus(): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        onDispose {
+            if (focused) {
+                TextInputFocusTracker.onFocusChange(wasFocused = true, isFocused = false)
+                focused = false
+            }
+        }
+    }
+    return this.onFocusChanged { state ->
+        val now = state.isFocused
+        if (now != focused) {
+            TextInputFocusTracker.onFocusChange(wasFocused = focused, isFocused = now)
+            focused = now
+        }
+    }
+}
 
 @Composable
 fun ArtworkBox(

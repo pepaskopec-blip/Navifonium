@@ -8,11 +8,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import com.navifonium.shared.domain.model.Album
 import com.navifonium.shared.state.NavifoniumController
 import com.navifonium.shared.ui.components.CastPickerDialog
 import com.navifonium.shared.ui.components.MiniPlayerBar
@@ -26,19 +25,38 @@ private enum class MainTab { HOME, LIBRARY, SMART, OFFLINE, SETTINGS }
 fun NavifoniumRoot(
     controller: NavifoniumController,
     dynamicDarkScheme: ColorScheme? = null,
-    dynamicLightScheme: ColorScheme? = null
+    dynamicLightScheme: ColorScheme? = null,
+    backHandler: @Composable (enabled: Boolean, onBack: () -> Unit) -> Unit = { _, _ -> }
 ) {
     val state by controller.uiState.collectAsState()
     val strings = remember(state.appSettings.languageCode) {
         Localizations.forCode(state.appSettings.languageCode)
     }
 
-    var currentTab by remember { mutableStateOf(MainTab.HOME) }
-    var selectedAlbum by remember { mutableStateOf<Album?>(null) }
-    var showNowPlaying by remember { mutableStateOf(false) }
-    var showDspScreen by remember { mutableStateOf(false) }
-    var showCastDialog by remember { mutableStateOf(false) }
+    var currentTabName by rememberSaveable { mutableStateOf(MainTab.HOME.name) }
+    val currentTab = remember(currentTabName) {
+        runCatching { MainTab.valueOf(currentTabName) }.getOrDefault(MainTab.HOME)
+    }
+    var selectedAlbumId by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedAlbum = remember(selectedAlbumId, state.albums) {
+        selectedAlbumId?.let { id -> state.albums.find { it.id == id } }
+    }
+    var showNowPlaying by rememberSaveable { mutableStateOf(false) }
+    var showDspScreen by rememberSaveable { mutableStateOf(false) }
+    var showCastDialog by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // Handle system Back navigation cleanly (Android back gesture/button)
+    val canHandleBack = showCastDialog || showNowPlaying || showDspScreen || selectedAlbum != null || currentTab != MainTab.HOME
+    backHandler(canHandleBack) {
+        when {
+            showCastDialog -> showCastDialog = false
+            showNowPlaying -> showNowPlaying = false
+            showDspScreen -> showDspScreen = false
+            selectedAlbum != null -> selectedAlbumId = null
+            currentTab != MainTab.HOME -> currentTabName = MainTab.HOME.name
+        }
+    }
 
     LaunchedEffect(state.statusMessage) {
         state.statusMessage?.let { msg ->
@@ -68,7 +86,6 @@ fun NavifoniumRoot(
             )
 
             Scaffold(
-                snackbarHost = { SnackbarHost(snackbarHostState) },
                 bottomBar = {
                     if (!isWideScreen && !showNowPlaying && !showDspScreen) {
                         Column {
@@ -83,7 +100,7 @@ fun NavifoniumRoot(
                                 navItems.forEach { (tab, label, icon) ->
                                     NavigationBarItem(
                                         selected = currentTab == tab,
-                                        onClick = { currentTab = tab; selectedAlbum = null },
+                                        onClick = { currentTabName = tab.name; selectedAlbumId = null },
                                         icon = { Icon(icon, contentDescription = label) },
                                         label = { Text(label, maxLines = 1) }
                                     )
@@ -113,7 +130,7 @@ fun NavifoniumRoot(
                             navItems.forEach { (tab, label, icon) ->
                                 NavigationRailItem(
                                     selected = !showDspScreen && currentTab == tab,
-                                    onClick = { showDspScreen = false; currentTab = tab; selectedAlbum = null },
+                                    onClick = { showDspScreen = false; currentTabName = tab.name; selectedAlbumId = null },
                                     icon = { Icon(icon, contentDescription = label) },
                                     label = { Text(label) }
                                 )
@@ -135,17 +152,17 @@ fun NavifoniumRoot(
                                     state = state,
                                     strings = strings,
                                     controller = controller,
-                                    onOpenAlbum = { album -> selectedAlbum = album; currentTab = MainTab.LIBRARY },
+                                    onOpenAlbum = { album -> selectedAlbumId = album.id; currentTabName = MainTab.LIBRARY.name },
                                     onOpenDsp = { showDspScreen = true },
                                     onOpenCast = { showCastDialog = true },
-                                    onOpenSettings = { currentTab = MainTab.SETTINGS }
+                                    onOpenSettings = { currentTabName = MainTab.SETTINGS.name }
                                 )
                                 MainTab.LIBRARY -> LibraryScreen(
                                     state = state,
                                     strings = strings,
                                     controller = controller,
                                     selectedAlbum = selectedAlbum,
-                                    onSelectAlbum = { selectedAlbum = it }
+                                    onSelectAlbum = { selectedAlbumId = it?.id }
                                 )
                                 MainTab.SMART -> SmartPlaylistsScreen(state, strings, controller)
                                 MainTab.OFFLINE -> OfflineScreen(state, strings, controller)
@@ -194,6 +211,15 @@ fun NavifoniumRoot(
                     onOpenCast = { showCastDialog = true }
                 )
             }
+
+            // Root-level SnackbarHost so feedback is visible above both main screens AND Now Playing
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = if (showNowPlaying) 12.dp else 88.dp)
+            )
 
             if (showCastDialog) {
                 CastPickerDialog(

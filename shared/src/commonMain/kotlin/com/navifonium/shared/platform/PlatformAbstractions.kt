@@ -1,7 +1,10 @@
 package com.navifonium.shared.platform
 
 import com.navifonium.shared.domain.model.*
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.serialization.Serializable
 
 expect fun currentTimeMillis(): Long
@@ -44,11 +47,20 @@ data class EnginePlaybackState(
     val errorMessage: String? = null
 )
 
+data class DownloadResultEvent(
+    val trackId: String,
+    val destinationPath: String,
+    val success: Boolean,
+    val errorMessage: String? = null
+)
+
 interface PlatformBridge {
     val playbackState: StateFlow<EnginePlaybackState>
     val networkState: StateFlow<NetworkState>
     val castDevices: StateFlow<List<CastDevice>>
     val activeCastDevice: StateFlow<CastDevice?>
+    val downloadResults: SharedFlow<DownloadResultEvent>
+        get() = EmptyDownloadResultsFlow
 
     fun readTextFile(relativePath: String): String?
     fun writeTextFile(relativePath: String, content: String)
@@ -73,9 +85,17 @@ interface PlatformBridge {
     suspend fun scanCastDevices()
     suspend fun connectCastDevice(device: CastDevice)
     suspend fun disconnectCast()
-    suspend fun scheduleBackgroundDownload(track: Track, downloadUrl: String, destinationPath: String): Boolean
+    suspend fun scheduleBackgroundDownload(
+        track: Track,
+        downloadUrl: String,
+        destinationPath: String,
+        wifiOnly: Boolean = true
+    ): Boolean
     fun applySystemLanguage(languageCode: String) {}
 }
+
+private val EmptyDownloadResultsFlow: SharedFlow<DownloadResultEvent> =
+    MutableSharedFlow<DownloadResultEvent>().asSharedFlow()
 
 /**
  * Pure Kotlin RFC 1321 MD5 implementation (works across Android, Desktop JVM, and iOS).

@@ -25,6 +25,7 @@ import com.navifonium.shared.state.NavifoniumController
 import com.navifonium.shared.state.NavifoniumUiState
 import com.navifonium.shared.ui.components.ArtworkBox
 import com.navifonium.shared.ui.components.TrackRow
+import com.navifonium.shared.ui.components.trackTextInputFocus
 import com.navifonium.shared.ui.i18n.AppStrings
 
 private enum class LibraryTab {
@@ -76,6 +77,10 @@ fun LibraryScreen(
         }
     }
 
+    val tracksById = remember(state.tracks) { state.tracks.associateBy { it.id } }
+    val tracksByArtistId = remember(filteredTracks) { filteredTracks.groupBy { it.artistId } }
+    val tracksByArtistName = remember(filteredTracks) { filteredTracks.groupBy { it.artist.lowercase() } }
+
     Column(modifier = Modifier.fillMaxSize()) {
         // Search & Action Header
         Row(
@@ -95,7 +100,7 @@ fun LibraryScreen(
                 },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).trackTextInputFocus()
             )
             FilterChip(
                 selected = state.appSettings.offlineOnlyFilter,
@@ -157,10 +162,13 @@ fun LibraryScreen(
             }
 
             LibraryTab.ARTISTS -> {
-                val artists = state.artists.filter { searchQuery.isBlank() || it.name.contains(searchQuery, true) }
+                val artists = remember(state.artists, searchQuery) {
+                    state.artists.filter { searchQuery.isBlank() || it.name.contains(searchQuery, true) }
+                }
                 LazyColumn(contentPadding = PaddingValues(bottom = 110.dp)) {
                     items(artists, key = { it.id }) { artist ->
-                        val artistTracks = filteredTracks.filter { it.artistId == artist.id || it.artist.equals(artist.name, true) }
+                        val artistTracks = tracksByArtistId[artist.id].orEmpty()
+                            .ifEmpty { tracksByArtistName[artist.name.lowercase()].orEmpty() }
                         ListItem(
                             headlineContent = { Text(artist.name, fontWeight = FontWeight.SemiBold) },
                             supportingContent = { Text("${artist.albumCount} ${strings.albumsLabel} • ${artistTracks.size} ${strings.tracksLabel}") },
@@ -212,7 +220,9 @@ fun LibraryScreen(
             LibraryTab.PLAYLISTS -> {
                 LazyColumn(contentPadding = PaddingValues(bottom = 110.dp)) {
                     items(state.playlists, key = { it.id }) { pl ->
-                        val plTracks = pl.trackIds.mapNotNull { id -> state.tracks.find { it.id == id } }
+                        val plTracks = remember(pl.trackIds, tracksById) {
+                            pl.trackIds.mapNotNull { id -> tracksById[id] }
+                        }
                         ListItem(
                             headlineContent = { Text(pl.name, fontWeight = FontWeight.SemiBold) },
                             supportingContent = { Text("${plTracks.size} ${strings.tracksLabel}${if (pl.comment.isNotBlank()) " • ${pl.comment}" else ""}") },
@@ -235,7 +245,14 @@ fun LibraryScreen(
 
             LibraryTab.GENRES -> GroupedTrackBrowser(filteredTracks.groupBy { it.genre.ifBlank { "Unknown" } }, Icons.Rounded.MusicNote, strings, controller)
             LibraryTab.MOODS -> GroupedTrackBrowser(filteredTracks.groupBy { it.mood.ifBlank { "Untagged" } }, Icons.Rounded.Mood, strings, controller)
-            LibraryTab.YEARS -> GroupedTrackBrowser(filteredTracks.groupBy { if (it.year > 0) it.year.toString() else "Unknown" }.toList().sortedByDescending { it.first }.toMap(), Icons.Rounded.CalendarMonth, strings, controller)
+            LibraryTab.YEARS -> {
+                val sortedYears = filteredTracks
+                    .groupBy { if (it.year > 0) it.year.toString() else "Unknown" }
+                    .toList()
+                    .sortedWith(compareByDescending<Pair<String, List<Track>>> { it.first.toIntOrNull() ?: Int.MIN_VALUE })
+                    .toMap()
+                GroupedTrackBrowser(sortedYears, Icons.Rounded.CalendarMonth, strings, controller)
+            }
             LibraryTab.COMPOSERS -> GroupedTrackBrowser(filteredTracks.groupBy { it.composer.ifBlank { "Unknown" } }, Icons.Rounded.Person, strings, controller)
 
             LibraryTab.RADIO -> {
@@ -318,9 +335,9 @@ fun LibraryScreen(
             title = { Text(strings.addRadio) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Station Name") }, singleLine = true)
-                    OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("Stream URL (MP3/AAC/OGG/HLS)") }, singleLine = true)
-                    OutlinedTextField(value = genre, onValueChange = { genre = it }, label = { Text("Genre") }, singleLine = true)
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Station Name") }, singleLine = true, modifier = Modifier.fillMaxWidth().trackTextInputFocus())
+                    OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("Stream URL (MP3/AAC/OGG/HLS)") }, singleLine = true, modifier = Modifier.fillMaxWidth().trackTextInputFocus())
+                    OutlinedTextField(value = genre, onValueChange = { genre = it }, label = { Text("Genre") }, singleLine = true, modifier = Modifier.fillMaxWidth().trackTextInputFocus())
                 }
             },
             confirmButton = {

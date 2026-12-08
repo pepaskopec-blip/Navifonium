@@ -97,6 +97,11 @@ class BiquadFilter64(
         a2 = rawA2 / rawA0
     }
 
+    fun copyStateFrom(other: BiquadFilter64) {
+        other.z1.copyInto(z1)
+        other.z2.copyInto(z2)
+    }
+
     fun processSample(input: Double, channel: Int): Double {
         val ch = channel.coerceIn(0, 7)
         val out = b0 * input + z1[ch]
@@ -126,30 +131,58 @@ class BiquadFilter64(
  * ReplayGain -> Preamp -> Multi-band Parametric/Graphic EQ -> Crossfeed -> Mono/Balance -> Soft Peak Limiter.
  */
 class DspPipeline64 {
-    private var sampleRate: Double = 44100.0
-    private var settings: DspSettings = DspSettings()
-    private var filters: List<BiquadFilter64> = emptyList()
-    private var replayGainLinear: Double = 1.0
-    private var preampLinear: Double = 1.0
+    private class ConfigSnapshot(
+        val sampleRate: Double,
+        val settings: DspSettings,
+        val filters: List<BiquadFilter64>,
+        val replayGainLinear: Double,
+        val preampLinear: Double
+    )
 
-    // Low-pass filter state for headphone crossfeed
+    @kotlin.concurrent.Volatile
+    private var config: ConfigSnapshot = ConfigSnapshot(
+        sampleRate = 44100.0,
+        settings = DspSettings(),
+        filters = emptyList(),
+        replayGainLinear = 1.0,
+        preampLinear = 1.0
+    )
+
+    // Low-pass filter state for headphone crossfeed (audio thread only)
     private var crossfeedLpLeft = 0.0
     private var crossfeedLpRight = 0.0
+    private var frameScratch = DoubleArray(8)
 
     fun configure(sampleRateHz: Int, newSettings: DspSettings, currentTrack: Track? = null) {
-        sampleRate = sampleRateHz.coerceAtLeast(8000).toDouble()
-        settings = newSettings
-        filters = if (newSettings.enabled) {
-            newSettings.bands.filter { it.enabled }.map { BiquadFilter64(sampleRate, it) }
+        val sr = sampleRateHz.coerceAtLeast(8000).toDouble()
+        val prev = config
+        val newFilters = if (newSettings.enabled) {
+            val enabledBands = newSettings.bands.filter { it.enabled }
+            enabledBands.mapIndexed { idx, band ->
+                BiquadFilter64(sr, band).also { fresh ->
+                    // Preserve biquad delay state when tweaking existing band gains to avoid audible pops
+                    val old = prev.filters.getOrNull(idx)
+                    if (old != null && prev.sampleRate == sr && old.band.frequencyHz == band.frequencyHz && old.band.filterType == band.filterType) {
+                        fresh.copyStateFrom(old)
+                    }
+                }
+            }
         } else {
             emptyList()
         }
-        preampLinear = if (newSettings.enabled) dbToLinear(newSettings.preampDb) else 1.0
-        replayGainLinear = computeReplayGainLinear(newSettings, currentTrack)
+        val preampLin = if (newSettings.enabled) dbToLinear(newSettings.preampDb) else 1.0
+        val rgLin = computeReplayGainLinear(newSettings, currentTrack)
+        config = ConfigSnapshot(
+            sampleRate = sr,
+            settings = newSettings,
+            filters = newFilters,
+            replayGainLinear = rgLin,
+            preampLinear = preampLin
+        )
     }
 
     fun reset() {
-        filters.forEach { it.reset() }
+        config.filters.forEach { it.reset() }
         crossfeedLpLeft = 0.0
         crossfeedLpRight = 0.0
     }
@@ -168,9 +201,14 @@ class DspPipeline64 {
     private fun computeReplayGainLinear(dsp: DspSettings, track: Track?): Double {
         val db = computeReplayGainDb(dsp, track)
         var linear = dbToLinear(db)
-        val peak = when (dsp.replayGainMode) {
-            ReplayGainMode.ALBUM -> track?.replayGainAlbumPeak ?: track?.replayGainTrackPeak
-            else -> track?.replayGainTrackPeak ?: track?.replayGainAlbumPeak
+        val useAlbumPeak = when (dsp.replayGainMode) {
+            ReplayGainMode.ALBUM, ReplayGainMode.AUTO -> track?.replayGainAlbumDb != null
+            else -> false
+        }
+        val peak = if (useAlbumPeak) {
+            track?.replayGainAlbumPeak ?: track?.replayGainTrackPeak
+        } else {
+            track?.replayGainTrackPeak ?: track?.replayGainAlbumPeak
         }
         if (peak != null && peak > 0f && linear * peak > 0.99) {
             linear = 0.99 / peak.toDouble()
@@ -178,26 +216,76 @@ class DspPipeline64 {
         return linear
     }
 
+    private fun processFrameInPlace(
+        frameSamples: DoubleArray,
+        channelCount: Int,
+        cfg: ConfigSnapshot,
+        totalGain: Double,
+        leftGain: Double,
+        rightGain: Double,
+        crossfeedAlpha: Double,
+        crossfeedMix: Double
+    ) {
+        val filters = cfg.filters
+        val settings = cfg.settings
+        for (ch in 0 until channelCount) {
+            var sample = frameSamples[ch] * totalGain
+            for (i in filters.indices) {
+                sample = filters[i].processSample(sample, ch)
+            }
+            frameSamples[ch] = sample
+        }
+
+        if (channelCount >= 2) {
+            var l = frameSamples[0]
+            var r = frameSamples[1]
+
+            if (settings.crossfeedEnabled) {
+                crossfeedLpLeft += crossfeedAlpha * (l - crossfeedLpLeft)
+                crossfeedLpRight += crossfeedAlpha * (r - crossfeedLpRight)
+                val newL = l * (1.0 - crossfeedMix * 0.5) + crossfeedLpRight * crossfeedMix
+                val newR = r * (1.0 - crossfeedMix * 0.5) + crossfeedLpLeft * crossfeedMix
+                l = newL
+                r = newR
+            }
+
+            if (settings.monoDownmix) {
+                val mono = 0.5 * (l + r)
+                l = mono
+                r = mono
+            }
+
+            frameSamples[0] = l * leftGain
+            frameSamples[1] = r * rightGain
+        }
+
+        for (ch in 0 until channelCount) {
+            frameSamples[ch] = if (settings.limiterEnabled) softLimit(frameSamples[ch]) else frameSamples[ch].coerceIn(-1.0, 1.0)
+        }
+    }
+
     /**
      * Processes interleaved 16-bit signed little-endian PCM in place using 64-bit internal arithmetic.
      */
     fun processPcm16LeInPlace(buffer: ByteArray, lengthBytes: Int, channelCount: Int) {
-        if (!settings.enabled || lengthBytes <= 0 || channelCount <= 0) return
+        val cfg = config
+        if (!cfg.settings.enabled || lengthBytes <= 0 || channelCount <= 0) return
         val frameSize = channelCount * 2
         val frameCount = lengthBytes / frameSize
-        val totalGain = preampLinear * replayGainLinear
+        val totalGain = cfg.preampLinear * cfg.replayGainLinear
 
-        val balance = settings.balance.toDouble().coerceIn(-1.0, 1.0)
+        val balance = cfg.settings.balance.toDouble().coerceIn(-1.0, 1.0)
         val leftGain = if (balance > 0.0) 1.0 - balance else 1.0
         val rightGain = if (balance < 0.0) 1.0 + balance else 1.0
 
-        val crossfeedAlpha = if (settings.crossfeedEnabled) {
+        val crossfeedAlpha = if (cfg.settings.crossfeedEnabled) {
             val cutoff = 700.0
-            (2.0 * PI * cutoff / sampleRate).coerceIn(0.01, 0.5)
+            (2.0 * PI * cutoff / cfg.sampleRate).coerceIn(0.01, 0.5)
         } else 0.0
-        val crossfeedMix = settings.crossfeedStrength.toDouble().coerceIn(0.0, 0.6)
+        val crossfeedMix = cfg.settings.crossfeedStrength.toDouble().coerceIn(0.0, 0.6)
 
-        val frameSamples = DoubleArray(channelCount)
+        if (frameScratch.size < channelCount) frameScratch = DoubleArray(channelCount)
+        val frameSamples = frameScratch
 
         for (f in 0 until frameCount) {
             val frameOffset = f * frameSize
@@ -206,39 +294,13 @@ class DspPipeline64 {
                 val lo = buffer[byteIdx].toInt() and 0xFF
                 val hi = buffer[byteIdx + 1].toInt()
                 val s16 = (hi shl 8) or lo
-                var sample = (s16 / 32768.0) * totalGain
-                for (filter in filters) {
-                    sample = filter.processSample(sample, ch)
-                }
-                frameSamples[ch] = sample
+                frameSamples[ch] = s16 / 32768.0
             }
 
-            if (channelCount >= 2) {
-                var l = frameSamples[0]
-                var r = frameSamples[1]
-
-                if (settings.crossfeedEnabled) {
-                    crossfeedLpLeft += crossfeedAlpha * (l - crossfeedLpLeft)
-                    crossfeedLpRight += crossfeedAlpha * (r - crossfeedLpRight)
-                    val newL = l * (1.0 - crossfeedMix * 0.5) + crossfeedLpRight * crossfeedMix
-                    val newR = r * (1.0 - crossfeedMix * 0.5) + crossfeedLpLeft * crossfeedMix
-                    l = newL
-                    r = newR
-                }
-
-                if (settings.monoDownmix) {
-                    val mono = 0.5 * (l + r)
-                    l = mono
-                    r = mono
-                }
-
-                frameSamples[0] = l * leftGain
-                frameSamples[1] = r * rightGain
-            }
+            processFrameInPlace(frameSamples, channelCount, cfg, totalGain, leftGain, rightGain, crossfeedAlpha, crossfeedMix)
 
             for (ch in 0 until channelCount) {
-                val limited = if (settings.limiterEnabled) softLimit(frameSamples[ch]) else frameSamples[ch].coerceIn(-1.0, 1.0)
-                val out16 = (limited * 32767.0).roundToInt().coerceIn(-32768, 32767)
+                val out16 = (frameSamples[ch] * 32767.0).roundToInt().coerceIn(-32768, 32767)
                 val byteIdx = frameOffset + ch * 2
                 buffer[byteIdx] = (out16 and 0xFF).toByte()
                 buffer[byteIdx + 1] = ((out16 shr 8) and 0xFF).toByte()
@@ -246,10 +308,48 @@ class DspPipeline64 {
         }
     }
 
+    /**
+     * Processes interleaved 32-bit float samples (range -1.0..1.0) in place using 64-bit internal arithmetic.
+     * Used for Hi-Res 24-bit, 32-bit, and float PCM pipelines (e.g., Android Media3 Hi-Res FLAC).
+     */
+    fun processFloatInterleavedInPlace(samples: FloatArray, sampleCount: Int, channelCount: Int) {
+        val cfg = config
+        if (!cfg.settings.enabled || sampleCount <= 0 || channelCount <= 0) return
+        val frameCount = sampleCount / channelCount
+        val totalGain = cfg.preampLinear * cfg.replayGainLinear
+
+        val balance = cfg.settings.balance.toDouble().coerceIn(-1.0, 1.0)
+        val leftGain = if (balance > 0.0) 1.0 - balance else 1.0
+        val rightGain = if (balance < 0.0) 1.0 + balance else 1.0
+
+        val crossfeedAlpha = if (cfg.settings.crossfeedEnabled) {
+            val cutoff = 700.0
+            (2.0 * PI * cutoff / cfg.sampleRate).coerceIn(0.01, 0.5)
+        } else 0.0
+        val crossfeedMix = cfg.settings.crossfeedStrength.toDouble().coerceIn(0.0, 0.6)
+
+        if (frameScratch.size < channelCount) frameScratch = DoubleArray(channelCount)
+        val frameSamples = frameScratch
+
+        for (f in 0 until frameCount) {
+            val frameOffset = f * channelCount
+            for (ch in 0 until channelCount) {
+                frameSamples[ch] = samples[frameOffset + ch].toDouble()
+            }
+
+            processFrameInPlace(frameSamples, channelCount, cfg, totalGain, leftGain, rightGain, crossfeedAlpha, crossfeedMix)
+
+            for (ch in 0 until channelCount) {
+                samples[frameOffset + ch] = frameSamples[ch].toFloat()
+            }
+        }
+    }
+
     fun combinedResponseDbAt(freqHz: Double): Double {
-        if (!settings.enabled) return 0.0
-        var sumDb = settings.preampDb
-        for (filter in filters) {
+        val cfg = config
+        if (!cfg.settings.enabled) return 0.0
+        var sumDb = cfg.settings.preampDb
+        for (filter in cfg.filters) {
             sumDb += filter.magnitudeDbAt(freqHz)
         }
         return sumDb
@@ -300,7 +400,7 @@ class DspPipeline64 {
                 }
             }
 
-            if (dsp.replayGainMode != ReplayGainMode.OFF && track != null) {
+            if (dsp.enabled && !isBitPerfect && dsp.replayGainMode != ReplayGainMode.OFF && track != null) {
                 val rg = DspPipeline64().computeReplayGainDb(dsp, track)
                 val formatted = ((rg * 10.0).roundToInt() / 10.0)
                 nodes += SignalPathNode(

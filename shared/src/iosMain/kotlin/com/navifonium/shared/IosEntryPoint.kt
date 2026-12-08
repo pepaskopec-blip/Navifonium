@@ -7,6 +7,7 @@ import com.navifonium.shared.domain.model.Track
 import com.navifonium.shared.platform.*
 import com.navifonium.shared.state.NavifoniumController
 import com.navifonium.shared.ui.NavifoniumRoot
+import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
@@ -14,14 +15,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import platform.AVFAudio.AVAudioSession
-import platform.AVFAudio.AVAudioSessionCategoryPlayback
+import platform.AVFAudio.*
 import platform.AVFoundation.*
+import platform.CoreMedia.CMTimeGetSeconds
 import platform.CoreMedia.CMTimeMakeWithSeconds
 import platform.Foundation.*
 import platform.UIKit.UIViewController
+import platform.darwin.NSObjectProtocol
 
-@OptIn(ExperimentalForeignApi::class)
+@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 class IosPlatformBridge : PlatformBridge {
     private val _playbackState = MutableStateFlow(
         EnginePlaybackState(audioOutputType = AudioOutputType.SPEAKER, audioOutputName = "iOS Audio")
@@ -38,6 +40,9 @@ class IosPlatformBridge : PlatformBridge {
     override val activeCastDevice: StateFlow<CastDevice?> = _activeCastDevice.asStateFlow()
 
     private var avPlayer: AVPlayer? = null
+    private var timeObserverToken: Any? = null
+    private var endObserverToken: NSObjectProtocol? = null
+    private var playbackSpeed: Float = 1.0f
     private var onEnded: (() -> Unit)? = null
 
     init {
@@ -60,7 +65,7 @@ class IosPlatformBridge : PlatformBridge {
 
     override fun writeTextFile(relativePath: String, content: String) {
         val path = "${docsDir()}/$relativePath"
-        (content as NSString).writeToFile(path, atomically = true, encoding = NSUTF8StringEncoding, error = null)
+        NSString.create(string = content).writeToFile(path, atomically = true, encoding = NSUTF8StringEncoding, error = null)
     }
 
     override fun offlineCacheFilePath(trackId: String, extension: String): String {
@@ -78,8 +83,16 @@ class IosPlatformBridge : PlatformBridge {
     }
 
     override fun writeBinaryFile(absolutePath: String, bytes: ByteArray) {
-        val data = bytes.usePinned { pinned ->
-            NSData.dataWithBytes(pinned.addressOf(0), bytes.size.toULong())
+        val parentDir = NSString.create(string = absolutePath).stringByDeletingLastPathComponent
+        if (parentDir.isNotEmpty()) {
+            NSFileManager.defaultManager.createDirectoryAtPath(parentDir, withIntermediateDirectories = true, attributes = null, error = null)
+        }
+        val data = if (bytes.isEmpty()) {
+            NSData.data()
+        } else {
+            bytes.usePinned { pinned ->
+                NSData.dataWithBytes(pinned.addressOf(0), bytes.size.toULong())
+            }
         }
         data.writeToFile(absolutePath, atomically = true)
     }
@@ -87,24 +100,71 @@ class IosPlatformBridge : PlatformBridge {
     override fun deleteFile(absolutePath: String): Boolean =
         NSFileManager.defaultManager.removeItemAtPath(absolutePath, error = null)
 
-    override fun totalCacheSizeBytes(): Long = 0L
+    override fun totalCacheSizeBytes(): Long {
+        val cacheDir = "${docsDir()}/offline_cache"
+        val items = NSFileManager.defaultManager.contentsOfDirectoryAtPath(cacheDir, error = null) ?: return 0L
+        var total = 0L
+        for (item in items) {
+            val name = item as? String ?: continue
+            total += fileSizeBytes("$cacheDir/$name")
+        }
+        return total
+    }
 
     override fun clearOfflineCacheFiles() {
         NSFileManager.defaultManager.removeItemAtPath("${docsDir()}/offline_cache", error = null)
     }
 
+    private fun cleanupObservers() {
+        timeObserverToken?.let { token ->
+            avPlayer?.removeTimeObserver(token)
+        }
+        timeObserverToken = null
+        endObserverToken?.let { token ->
+            NSNotificationCenter.defaultCenter.removeObserver(token)
+        }
+        endObserverToken = null
+    }
+
     override fun playTrack(track: Track, resolvedUri: String, startPositionMs: Long) {
         val nsUrl = if (resolvedUri.startsWith("http", true)) NSURL.URLWithString(resolvedUri) else NSURL.fileURLWithPath(resolvedUri)
         if (nsUrl == null) return
+        cleanupObservers()
         avPlayer?.pause()
-        avPlayer = AVPlayer.playerWithURL(nsUrl).apply {
-            if (startPositionMs > 0L) {
-                seekToTime(CMTimeMakeWithSeconds(startPositionMs / 1000.0, 1000))
+
+        val item = AVPlayerItem.playerItemWithURL(nsUrl)
+        val player = AVPlayer.playerWithPlayerItem(item)
+        avPlayer = player
+
+        endObserverToken = NSNotificationCenter.defaultCenter.addObserverForName(
+            name = AVPlayerItemDidPlayToEndTimeNotification,
+            `object` = item,
+            queue = NSOperationQueue.mainQueue
+        ) { _ ->
+            _playbackState.update { it.copy(isPlaying = false) }
+            onEnded?.invoke()
+        }
+
+        val interval = CMTimeMakeWithSeconds(0.4, 1000)
+        timeObserverToken = player.addPeriodicTimeObserverForInterval(interval, queue = null) { cmTime ->
+            val sec = CMTimeGetSeconds(cmTime)
+            if (!sec.isNaN() && !sec.isInfinite() && sec >= 0.0) {
+                val posMs = (sec * 1000.0).toLong()
+                val durSec = player.currentItem?.duration?.let { CMTimeGetSeconds(it) } ?: Double.NaN
+                val durMs = if (!durSec.isNaN() && !durSec.isInfinite() && durSec > 0.0) (durSec * 1000.0).toLong() else track.durationMs
+                _playbackState.update { it.copy(positionMs = posMs, durationMs = durMs.coerceAtLeast(posMs)) }
             }
-            play()
+        }
+
+        if (startPositionMs > 0L) {
+            player.seekToTime(CMTimeMakeWithSeconds(startPositionMs / 1000.0, 1000))
+        }
+        player.play()
+        if (playbackSpeed != 1.0f) {
+            player.rate = playbackSpeed
         }
         _playbackState.update {
-            it.copy(currentTrackId = track.id, isPlaying = true, positionMs = startPositionMs, durationMs = track.durationMs)
+            it.copy(currentTrackId = track.id, isPlaying = true, positionMs = startPositionMs, durationMs = track.durationMs, errorMessage = null)
         }
     }
 
@@ -115,18 +175,23 @@ class IosPlatformBridge : PlatformBridge {
 
     override fun resume() {
         avPlayer?.play()
+        if (playbackSpeed != 1.0f) {
+            avPlayer?.rate = playbackSpeed
+        }
         _playbackState.update { it.copy(isPlaying = true) }
     }
 
     override fun stop() {
+        cleanupObservers()
         avPlayer?.pause()
         avPlayer = null
         _playbackState.update { it.copy(isPlaying = false, positionMs = 0L) }
     }
 
     override fun seekTo(positionMs: Long) {
-        avPlayer?.seekToTime(CMTimeMakeWithSeconds(positionMs / 1000.0, 1000))
-        _playbackState.update { it.copy(positionMs = positionMs) }
+        val safePos = positionMs.coerceAtLeast(0L)
+        avPlayer?.seekToTime(CMTimeMakeWithSeconds(safePos / 1000.0, 1000))
+        _playbackState.update { it.copy(positionMs = safePos) }
     }
 
     override fun setVolume(volume: Float) {
@@ -134,7 +199,10 @@ class IosPlatformBridge : PlatformBridge {
     }
 
     override fun updateDspSettings(settings: DspSettings, track: Track?) {
-        avPlayer?.rate = if (_playbackState.value.isPlaying) settings.playbackSpeed else 0f
+        playbackSpeed = settings.playbackSpeed.coerceIn(0.5f, 2.5f)
+        if (_playbackState.value.isPlaying) {
+            avPlayer?.rate = playbackSpeed
+        }
     }
 
     override fun setOnTrackEndedListener(listener: () -> Unit) {
@@ -145,7 +213,12 @@ class IosPlatformBridge : PlatformBridge {
     override suspend fun scanCastDevices() {}
     override suspend fun connectCastDevice(device: CastDevice) { _activeCastDevice.value = device }
     override suspend fun disconnectCast() { _activeCastDevice.value = null }
-    override suspend fun scheduleBackgroundDownload(track: Track, downloadUrl: String, destinationPath: String): Boolean = false
+    override suspend fun scheduleBackgroundDownload(
+        track: Track,
+        downloadUrl: String,
+        destinationPath: String,
+        wifiOnly: Boolean
+    ): Boolean = false
 }
 
 fun MainViewController(): UIViewController {
