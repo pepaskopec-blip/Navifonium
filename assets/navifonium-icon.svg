@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="130 130 820 820" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#13264B"/>
+      <stop offset="46%" stop-color="#0B152C"/>
+      <stop offset="100%" stop-color="#050915"/>
+    </linearGradient>
+
+    <radialGradient id="centerGlow" cx="50%" cy="48%" r="46%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.34"/>
+      <stop offset="44%" stop-color="#6366F1" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#050915" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="topSheen" cx="24%" cy="14%" r="58%">
+      <stop offset="0%" stop-color="#7DD3FC" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#7DD3FC" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="discSurface" cx="34%" cy="28%" r="72%">
+      <stop offset="0%" stop-color="#1D3564" stop-opacity="0.62"/>
+      <stop offset="62%" stop-color="#0D1A35" stop-opacity="0.60"/>
+      <stop offset="100%" stop-color="#060C1A" stop-opacity="0.82"/>
+    </radialGradient>
+
+    <linearGradient id="vinylSheen" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#BAE6FD" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.01"/>
+    </linearGradient>
+
+    <linearGradient id="arcLeftGrad" x1="15%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#BAE6FD"/>
+      <stop offset="45%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#6366F1"/>
+    </linearGradient>
+
+    <linearGradient id="arcRightGrad" x1="25%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="52%" stop-color="#60A5FA"/>
+      <stop offset="100%" stop-color="#A78BFA"/>
+    </linearGradient>
+
+    <linearGradient id="pillarLeftGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="55%" stop-color="#E0F2FE"/>
+      <stop offset="100%" stop-color="#7DD3FC"/>
+    </linearGradient>
+
+    <linearGradient id="pillarRightGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#93C5FD"/>
+      <stop offset="42%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+
+    <linearGradient id="diagGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="42%" stop-color="#7DD3FC"/>
+      <stop offset="76%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#A78BFA"/>
+    </linearGradient>
+
+    <filter id="emblemShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#020510" flood-opacity="0.65"/>
+    </filter>
+
+    <filter id="softGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="14" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <filter id="ribbonDepth" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="9" stdDeviation="10" flood-color="#030816" flood-opacity="0.58"/>
+    </filter>
+  </defs>
+
+  <rect x="0" y="0" width="1080" height="1080" fill="url(#bgGrad)"/>
+  <rect x="0" y="0" width="1080" height="1080" fill="url(#centerGlow)"/>
+  <rect x="0" y="0" width="1080" height="1080" fill="url(#topSheen)"/>
+
+  <g filter="url(#emblemShadow)">
+    <circle cx="540" cy="540" r="288" fill="url(#discSurface)" stroke="#38BDF8" stroke-opacity="0.15" stroke-width="2.5"/>
+    <path d="M 271.25,442.18 A 286.0,286.0 0 0 1 451.62,268.00 L 502.92,425.87 A 120.0,120.0 0 0 0 427.24,498.96 Z" fill="url(#vinylSheen)"/>
+    <path d="M 808.75,637.82 A 286.0,286.0 0 0 1 628.38,812.00 L 577.08,654.13 A 120.0,120.0 0 0 0 652.76,581.04 Z" fill="url(#vinylSheen)"/>
+    <circle cx="540" cy="540" r="256" fill="none" stroke="#E0F2FE" stroke-opacity="0.065" stroke-width="2"/>
+    <circle cx="540" cy="540" r="228" fill="none" stroke="#E0F2FE" stroke-opacity="0.05" stroke-width="2"/>
+
+    <g filter="url(#softGlow)" opacity="0.44">
+      <path d="M 332.83,740.06 A 288.0,288.0 0 0 1 529.95,252.18" fill="none" stroke="url(#arcLeftGrad)" stroke-width="26" stroke-linecap="round"/>
+      <path d="M 747.17,339.94 A 288.0,288.0 0 0 1 550.05,827.82" fill="none" stroke="url(#arcRightGrad)" stroke-width="26" stroke-linecap="round"/>
+    </g>
+
+    <path d="M 332.83,740.06 A 288.0,288.0 0 0 1 529.95,252.18" fill="none" stroke="url(#arcLeftGrad)" stroke-width="24" stroke-linecap="round"/>
+    <path d="M 747.17,339.94 A 288.0,288.0 0 0 1 550.05,827.82" fill="none" stroke="url(#arcRightGrad)" stroke-width="24" stroke-linecap="round"/>
+
+    <circle cx="647.89" cy="272.97" r="13.5" fill="#7DD3FC"/>
+    <circle cx="432.11" cy="807.03" r="13.5" fill="#818CF8"/>
+
+    <rect x="380" y="376" width="76" height="328" rx="38" fill="url(#pillarLeftGrad)"/>
+    <rect x="624" y="376" width="76" height="328" rx="38" fill="url(#pillarRightGrad)"/>
+
+    <g filter="url(#ribbonDepth)">
+      <path d="M 418,414 L 662,666"
+            fill="none" stroke="url(#diagGrad)" stroke-width="76" stroke-linecap="round"/>
+    </g>
+  </g>
+</svg>

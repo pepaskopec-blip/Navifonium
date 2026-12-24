@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+
+    <!-- Status-bar & Media3 notification Navifonium emblem -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:pathData="M5.53,18.25 A9.0,9.0 0 0,1 11.69,3.01" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:pathData="M18.47,5.75 A9.0,9.0 0 0,1 12.31,20.99" />
+
+    <!-- Halo pulse dots -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M15.37,2.85 A0.80,0.80 0 1,1 15.37,4.45 A0.80,0.80 0 1,1 15.37,2.85 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8.63,19.55 A0.80,0.80 0 1,1 8.63,21.15 A0.80,0.80 0 1,1 8.63,19.55 Z" />
+
+    <!-- Crisp "N" Monogram -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8.2,6.9 A1.25,1.25 0 0,1 9.45,8.15 L9.45,15.85 A1.25,1.25 0 0,1 6.95,15.85 L6.95,8.15 A1.25,1.25 0 0,1 8.2,6.9 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M15.8,6.9 A1.25,1.25 0 0,1 17.05,8.15 L17.05,15.85 A1.25,1.25 0 0,1 14.55,15.85 L14.55,8.15 A1.25,1.25 0 0,1 15.8,6.9 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:pathData="M8.2,8.15 L15.8,15.85" />
+</vector>

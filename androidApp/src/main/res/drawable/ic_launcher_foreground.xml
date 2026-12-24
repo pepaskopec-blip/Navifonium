@@ -1,11 +1,165 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- Subtle elevation shadow under disc -->
     <path
-        android:fillColor="#38BDF8"
-        android:pathData="M54,24 C37.43,24 24,37.43 24,54 C24,70.57 37.43,84 54,84 C70.57,84 84,70.57 84,54 C84,37.43 70.57,24 54,24 Z M54,74 C42.95,74 34,65.05 34,54 C34,42.95 42.95,34 54,34 C65.05,34 74,42.95 74,54 C74,65.05 65.05,74 54,74 Z" />
-    <path android:fillColor="#F8FAFC" android:pathData="M48,42 L48,66 L68,54 Z" />
+        android:fillColor="#4D020510"
+        android:pathData="M54,26.4 A29.2,29.2 0 1,1 54,84.8 A29.2,29.2 0 1,1 54,26.4 Z" />
+
+    <!-- Recessed hi-res vinyl / DAC disc -->
+    <path
+        android:strokeWidth="0.3"
+        android:strokeColor="#2638BDF8"
+        android:pathData="M54,25.2 A28.8,28.8 0 1,1 54,82.8 A28.8,28.8 0 1,1 54,25.2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="45"
+                android:centerY="41"
+                android:gradientRadius="42">
+                <item android:color="#9E1D3564" android:offset="0.0" />
+                <item android:color="#990D1A35" android:offset="0.62" />
+                <item android:color="#D1060C1A" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Ultra-subtle concentric audiophile vinyl micro-grooves -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#11E0F2FE"
+        android:strokeWidth="0.22"
+        android:pathData="M54,28.4 A25.6,25.6 0 1,1 54,79.6 A25.6,25.6 0 1,1 54,28.4 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#0DE0F2FE"
+        android:strokeWidth="0.22"
+        android:pathData="M54,31.2 A22.8,22.8 0 1,1 54,76.8 A22.8,22.8 0 1,1 54,31.2 Z" />
+
+    <!-- Soft neon glow halo behind acoustic arcs -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#3838BDF8"
+        android:strokeWidth="4.4"
+        android:strokeLineCap="round"
+        android:pathData="M33.28,74.01 A28.8,28.8 0 0,1 53.00,25.22" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#3860A5FA"
+        android:strokeWidth="4.4"
+        android:strokeLineCap="round"
+        android:pathData="M74.72,33.99 A28.8,28.8 0 0,1 55.00,82.78" />
+
+    <!-- Crisp Acoustic Resonance Halo Arcs -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:pathData="M33.28,74.01 A28.8,28.8 0 0,1 53.00,25.22">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="30"
+                android:startY="25"
+                android:endX="44"
+                android:endY="75">
+                <item android:color="#FFBAE6FD" android:offset="0.0" />
+                <item android:color="#FF38BDF8" android:offset="0.45" />
+                <item android:color="#FF6366F1" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <path
+        android:fillColor="#00000000"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:pathData="M74.72,33.99 A28.8,28.8 0 0,1 55.00,82.78">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="62"
+                android:startY="32"
+                android:endX="78"
+                android:endY="83">
+                <item android:color="#FF38BDF8" android:offset="0.0" />
+                <item android:color="#FF60A5FA" android:offset="0.52" />
+                <item android:color="#FFA78BFA" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Acoustic pulse dots centered in halo gaps -->
+    <path
+        android:fillColor="#FF7DD3FC"
+        android:pathData="M64.79,25.95 A1.35,1.35 0 1,1 64.79,28.65 A1.35,1.35 0 1,1 64.79,25.95 Z" />
+    <path
+        android:fillColor="#FF818CF8"
+        android:pathData="M43.21,79.35 A1.35,1.35 0 1,1 43.21,82.05 A1.35,1.35 0 1,1 43.21,79.35 Z" />
+
+    <!-- Sculpted "N" Monogram: Left Pillar -->
+    <path android:pathData="M41.8,37.6 A3.8,3.8 0 0,1 45.6,41.4 L45.6,66.6 A3.8,3.8 0 0,1 38.0,66.6 L38.0,41.4 A3.8,3.8 0 0,1 41.8,37.6 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="41.8"
+                android:startY="37.6"
+                android:endX="41.8"
+                android:endY="70.4">
+                <item android:color="#FFFFFFFF" android:offset="0.0" />
+                <item android:color="#FFE0F2FE" android:offset="0.55" />
+                <item android:color="#FF7DD3FC" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Sculpted "N" Monogram: Right Pillar -->
+    <path android:pathData="M66.2,37.6 A3.8,3.8 0 0,1 70.0,41.4 L70.0,66.6 A3.8,3.8 0 0,1 62.4,66.6 L62.4,41.4 A3.8,3.8 0 0,1 66.2,37.6 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="66.2"
+                android:startY="37.6"
+                android:endX="66.2"
+                android:endY="70.4">
+                <item android:color="#FF93C5FD" android:offset="0.0" />
+                <item android:color="#FF38BDF8" android:offset="0.42" />
+                <item android:color="#FF818CF8" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle layered shadow under diagonal acoustic ribbon -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#59030816"
+        android:strokeWidth="8.2"
+        android:strokeLineCap="round"
+        android:pathData="M41.8,42.3 L66.2,67.5" />
+
+    <!-- Diagonal sound-bridge ribbon -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeWidth="7.6"
+        android:strokeLineCap="round"
+        android:pathData="M41.8,41.4 L66.2,66.6">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:type="linear"
+                android:startX="41.8"
+                android:startY="41.4"
+                android:endX="66.2"
+                android:endY="66.6">
+                <item android:color="#FFFFFFFF" android:offset="0.0" />
+                <item android:color="#FF7DD3FC" android:offset="0.42" />
+                <item android:color="#FF38BDF8" android:offset="0.76" />
+                <item android:color="#FFA78BFA" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
 </vector>

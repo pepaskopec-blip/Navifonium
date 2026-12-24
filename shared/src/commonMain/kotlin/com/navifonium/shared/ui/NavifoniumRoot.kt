@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import com.navifonium.shared.state.NavifoniumController
 import com.navifonium.shared.ui.components.CastPickerDialog
 import com.navifonium.shared.ui.components.MiniPlayerBar
+import com.navifonium.shared.ui.components.NavifoniumLogo
 import com.navifonium.shared.ui.i18n.Localizations
 import com.navifonium.shared.ui.screens.*
 import com.navifonium.shared.ui.theme.NavifoniumTheme
@@ -118,12 +119,19 @@ fun NavifoniumRoot(
                     if (isWideScreen && !showNowPlaying) {
                         NavigationRail(
                             header = {
-                                IconButton(onClick = { showDspScreen = !showDspScreen }) {
-                                    Icon(
-                                        Icons.Rounded.Equalizer,
-                                        contentDescription = strings.dspEq,
-                                        tint = if (showDspScreen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
+                                ) {
+                                    NavifoniumLogo(size = 40.dp)
+                                    IconButton(onClick = { showDspScreen = !showDspScreen }) {
+                                        Icon(
+                                            Icons.Rounded.Equalizer,
+                                            contentDescription = strings.dspEq,
+                                            tint = if (showDspScreen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         ) {

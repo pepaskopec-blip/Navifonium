@@ -19,6 +19,7 @@ import com.navifonium.shared.domain.model.*
 import com.navifonium.shared.state.NavifoniumController
 import com.navifonium.shared.state.NavifoniumUiState
 import com.navifonium.shared.ui.components.ArtworkBox
+import com.navifonium.shared.ui.components.NavifoniumLogo
 import com.navifonium.shared.ui.i18n.AppStrings
 
 @Composable
@@ -49,6 +50,8 @@ fun HomeScreen(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                NavifoniumLogo(size = 42.dp)
+                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = strings.appName,

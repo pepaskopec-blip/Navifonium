@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Monochrome Acoustic Resonance Halo -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="3.0"
+        android:strokeLineCap="round"
+        android:pathData="M33.28,74.01 A28.8,28.8 0 0,1 53.00,25.22" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="3.0"
+        android:strokeLineCap="round"
+        android:pathData="M74.72,33.99 A28.8,28.8 0 0,1 55.00,82.78" />
+
+    <!-- Acoustic Pulse Dots -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M64.79,25.60 A1.70,1.70 0 1,1 64.79,29.00 A1.70,1.70 0 1,1 64.79,25.60 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M43.21,79.00 A1.70,1.70 0 1,1 43.21,82.40 A1.70,1.70 0 1,1 43.21,79.00 Z" />
+
+    <!-- Sculpted "N" Monogram -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M41.9,37.6 A3.9,3.9 0 0,1 45.8,41.5 L45.8,66.5 A3.9,3.9 0 0,1 38.0,66.5 L38.0,41.5 A3.9,3.9 0 0,1 41.9,37.6 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M66.1,37.6 A3.9,3.9 0 0,1 70.0,41.5 L70.0,66.5 A3.9,3.9 0 0,1 62.2,66.5 L62.2,41.5 A3.9,3.9 0 0,1 66.1,37.6 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="7.8"
+        android:strokeLineCap="round"
+        android:pathData="M41.9,41.5 L66.1,66.5" />
+</vector>

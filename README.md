@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/navifonium-icon-squircle.png" alt="Navifonium App Icon" width="128" height="128" />
+</p>
+
 # Navifonium — Multiplatform Navidrome & OpenSubsonic Client
 
 Multiplatformní (**Android + Desktop macOS/Windows/Linux + iOS**) audiofilní hudební klient pro **Navidrome** a **OpenSubsonic** s cílem plné funkční parity s placeným **Symfonium**, postavený na **Kotlin Multiplatform + Compose Multiplatform**.
@@ -5,8 +9,8 @@ Multiplatformní (**Android + Desktop macOS/Windows/Linux + iOS**) audiofilní h
 ## Stažení (Android APK & macOS DMG)
 
 Hotové instalátory najdeš v sekci [**GitHub Releases**](https://github.com/pepaskopec-blip/Navifonium/releases/latest):
-- **Android**: `Navifonium-1.0.1-android.apk`
-- **macOS (Apple Silicon)**: `Navifonium-1.0.1-macos-arm64.dmg`
+- **Android**: `Navifonium-1.0.2-android.apk`
+- **macOS (Apple Silicon)**: `Navifonium-1.0.2-macos-arm64.dmg`
 
 *(Při prvním spuštění nepodepsané macOS aplikace klikni pravým tlačítkem → Otevřít, případně `xattr -cr /Applications/Navifonium.app`.)*
 

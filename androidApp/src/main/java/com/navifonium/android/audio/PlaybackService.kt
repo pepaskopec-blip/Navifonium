@@ -8,6 +8,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
@@ -15,6 +16,7 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.navifonium.android.NavifoniumAndroidApp
+import com.navifonium.android.R
 import java.io.File
 
 /**
@@ -28,6 +30,11 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
+        val notificationProvider = DefaultMediaNotificationProvider.Builder(this).build().apply {
+            setSmallIcon(R.drawable.ic_notification)
+        }
+        setMediaNotificationProvider(notificationProvider)
+
         val app = application as NavifoniumAndroidApp
         val basePlayer = app.androidBridge.exoPlayer
         val queuePlayer = QueueForwardingPlayer(basePlayer, app)

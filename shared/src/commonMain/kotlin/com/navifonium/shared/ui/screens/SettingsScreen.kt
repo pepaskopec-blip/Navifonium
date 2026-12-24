@@ -27,6 +27,7 @@ import com.navifonium.shared.platform.currentTimeMillis
 import com.navifonium.shared.platform.platformName
 import com.navifonium.shared.state.NavifoniumController
 import com.navifonium.shared.state.NavifoniumUiState
+import com.navifonium.shared.ui.components.NavifoniumLogo
 import com.navifonium.shared.ui.components.trackTextInputFocus
 import com.navifonium.shared.ui.i18n.AppStrings
 import com.navifonium.shared.ui.theme.AccentPaletteSwatches
@@ -48,8 +49,14 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text(strings.navSettings, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text("Navifonium KMP • ${platformName()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                NavifoniumLogo(size = 40.dp)
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(strings.navSettings, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text("Navifonium KMP • ${platformName()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                }
+            }
         }
 
         // Media Servers (Multi-server Navidrome / OpenSubsonic)

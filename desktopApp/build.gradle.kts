@@ -45,12 +45,23 @@ compose.desktop {
                 "jdk.unsupported"
             )
             packageName = "Navifonium"
-            packageVersion = "1.0.1"
+            packageVersion = "1.0.2"
             description = "Multiplatform Navidrome & OpenSubsonic audiophile music player"
             vendor = "Navifonium"
 
             macOS {
                 bundleID = "com.navifonium.desktop"
+                iconFile.set(project.file("src/main/resources/icons/navifonium.icns"))
+            }
+
+            windows {
+                iconFile.set(project.file("src/main/resources/icons/navifonium.ico"))
+                menuGroup = "Navifonium"
+                shortcut = true
+            }
+
+            linux {
+                iconFile.set(project.file("src/main/resources/icons/navifonium.png"))
             }
         }
     }

@@ -7,6 +7,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
+import androidx.glance.Image
+import androidx.glance.ImageProvider
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
@@ -24,6 +26,7 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.navifonium.android.MainActivity
 import com.navifonium.android.NavifoniumAndroidApp
+import com.navifonium.android.R
 import com.navifonium.shared.domain.model.PersonalMixType
 
 class WidgetPlayPauseAction : ActionCallback {
@@ -74,6 +77,12 @@ private fun CompactWidgetContent(title: String, artist: String, isPlaying: Boole
             .clickable(actionStartActivity<MainActivity>()),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Image(
+            provider = ImageProvider(R.drawable.ic_navifonium_badge),
+            contentDescription = "Navifonium",
+            modifier = GlanceModifier.size(38.dp)
+        )
+        Spacer(GlanceModifier.width(10.dp))
         Column(modifier = GlanceModifier.defaultWeight()) {
             Text(
                 text = title,
@@ -121,16 +130,29 @@ class ExpandedPlayerWidget : GlanceAppWidget() {
                     .clickable(actionStartActivity<MainActivity>()),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = track?.title ?: "Navifonium Audiophile",
-                    style = TextStyle(color = ColorProvider(Color.White), fontWeight = FontWeight.Bold, fontSize = 16.sp),
-                    maxLines = 1
-                )
-                Text(
-                    text = if (track != null) "${track.artist} • ${track.techBadge}" else "Navidrome / OpenSubsonic • 64-bit DSP",
-                    style = TextStyle(color = ColorProvider(Color(0xFF38BDF8)), fontSize = 12.sp),
-                    maxLines = 1
-                )
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Image(
+                        provider = ImageProvider(R.drawable.ic_navifonium_badge),
+                        contentDescription = "Navifonium",
+                        modifier = GlanceModifier.size(44.dp)
+                    )
+                    Spacer(GlanceModifier.width(12.dp))
+                    Column(modifier = GlanceModifier.defaultWeight()) {
+                        Text(
+                            text = track?.title ?: "Navifonium Audiophile",
+                            style = TextStyle(color = ColorProvider(Color.White), fontWeight = FontWeight.Bold, fontSize = 16.sp),
+                            maxLines = 1
+                        )
+                        Text(
+                            text = if (track != null) "${track.artist} • ${track.techBadge}" else "Navidrome / OpenSubsonic • 64-bit DSP",
+                            style = TextStyle(color = ColorProvider(Color(0xFF38BDF8)), fontSize = 12.sp),
+                            maxLines = 1
+                        )
+                    }
+                }
                 Spacer(GlanceModifier.height(12.dp))
                 Row(
                     modifier = GlanceModifier.fillMaxWidth(),

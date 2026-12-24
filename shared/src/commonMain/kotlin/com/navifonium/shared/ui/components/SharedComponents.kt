@@ -1,6 +1,8 @@
 package com.navifonium.shared.ui.components
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,8 +17,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,7 +36,10 @@ import com.navifonium.shared.platform.CastProtocol
 import com.navifonium.shared.state.NavifoniumController
 import com.navifonium.shared.state.NavifoniumUiState
 import com.navifonium.shared.ui.i18n.AppStrings
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Tracks whether any text input currently holds focus so global keyboard shortcuts (e.g. Spacebar
@@ -62,6 +72,192 @@ fun Modifier.trackTextInputFocus(): Modifier {
             TextInputFocusTracker.onFocusChange(wasFocused = focused, isFocused = now)
             focused = now
         }
+    }
+}
+
+/**
+ * Crisp vector-rendered Navifonium app icon matching the Android, Desktop, and iOS launcher artwork.
+ */
+@Composable
+fun NavifoniumLogo(
+    size: Dp = 40.dp,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(size * 0.24f)
+    Canvas(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .border(
+                width = (size * 0.025f).coerceAtLeast(0.75.dp),
+                brush = Brush.verticalGradient(
+                    listOf(
+                        Color(0xFF93D7FF).copy(alpha = 0.30f),
+                        Color(0xFF6366F1).copy(alpha = 0.12f)
+                    )
+                ),
+                shape = shape
+            )
+    ) {
+        val w = this.size.width
+        val h = this.size.height
+        val cx = w / 2f
+        val cy = h / 2f
+        // Map master 820x820 standalone coordinate space (130..950) directly to canvas
+        val scale = w / 820f
+        fun sx(v: Float) = (v - 130f) * scale
+        fun sy(v: Float) = (v - 130f) * scale
+
+        // Studio midnight backdrop
+        drawRect(
+            brush = Brush.linearGradient(
+                colors = listOf(Color(0xFF13264B), Color(0xFF0B152C), Color(0xFF050915)),
+                start = Offset.Zero,
+                end = Offset(w, h)
+            )
+        )
+        // Ambient cyan-indigo center glow
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFF38BDF8).copy(alpha = 0.34f),
+                    Color(0xFF6366F1).copy(alpha = 0.14f),
+                    Color.Transparent
+                ),
+                center = Offset(cx, cy * 0.96f),
+                radius = w * 0.56f
+            )
+        )
+
+        // Recessed dark hi-res vinyl disc
+        val discR = 288f * scale
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFF1D3564).copy(alpha = 0.62f),
+                    Color(0xFF0D1A35).copy(alpha = 0.62f),
+                    Color(0xFF060C1A).copy(alpha = 0.85f)
+                ),
+                center = Offset(cx - discR * 0.25f, cy - discR * 0.30f),
+                radius = discR * 1.45f
+            ),
+            radius = discR,
+            center = Offset(cx, cy)
+        )
+        drawCircle(
+            color = Color(0xFFE0F2FE).copy(alpha = 0.06f),
+            radius = 252f * scale,
+            center = Offset(cx, cy),
+            style = Stroke(width = 2f * scale)
+        )
+
+        // Outer Acoustic Resonance Halo (soft glow + crisp gradient arcs)
+        val arcTopLeft = Offset(cx - discR, cy - discR)
+        val arcSize = Size(discR * 2f, discR * 2f)
+        drawArc(
+            color = Color(0xFF38BDF8).copy(alpha = 0.24f),
+            startAngle = 136f,
+            sweepAngle = 132f,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = Stroke(width = 40f * scale, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = Color(0xFF60A5FA).copy(alpha = 0.24f),
+            startAngle = 316f,
+            sweepAngle = 132f,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = Stroke(width = 40f * scale, cap = StrokeCap.Round)
+        )
+        drawArc(
+            brush = Brush.linearGradient(
+                colors = listOf(Color(0xFFBAE6FD), Color(0xFF38BDF8), Color(0xFF6366F1)),
+                start = Offset(cx - discR * 0.7f, cy - discR),
+                end = Offset(cx - discR * 0.2f, cy + discR)
+            ),
+            startAngle = 136f,
+            sweepAngle = 132f,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = Stroke(width = 24f * scale, cap = StrokeCap.Round)
+        )
+        drawArc(
+            brush = Brush.linearGradient(
+                colors = listOf(Color(0xFF38BDF8), Color(0xFF60A5FA), Color(0xFFA78BFA)),
+                start = Offset(cx + discR * 0.2f, cy - discR),
+                end = Offset(cx + discR * 0.8f, cy + discR)
+            ),
+            startAngle = 316f,
+            sweepAngle = 132f,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = Stroke(width = 24f * scale, cap = StrokeCap.Round)
+        )
+
+        // Centered acoustic pulse dots in the halo gaps (292° & 112°)
+        val rad1 = 292.0 * PI / 180.0
+        val rad2 = 112.0 * PI / 180.0
+        drawCircle(
+            color = Color(0xFF7DD3FC),
+            radius = 14f * scale,
+            center = Offset(cx + (discR * cos(rad1)).toFloat(), cy + (discR * sin(rad1)).toFloat())
+        )
+        drawCircle(
+            color = Color(0xFF818CF8),
+            radius = 14f * scale,
+            center = Offset(cx + (discR * cos(rad2)).toFloat(), cy + (discR * sin(rad2)).toFloat())
+        )
+
+        // Sculpted "N" Monogram pillars
+        val pillarW = 76f * scale
+        val pillarH = 328f * scale
+        val corner = CornerRadius(38f * scale, 38f * scale)
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(Color.White, Color(0xFFE0F2FE), Color(0xFF7DD3FC)),
+                startY = sy(376f),
+                endY = sy(704f)
+            ),
+            topLeft = Offset(sx(380f), sy(376f)),
+            size = Size(pillarW, pillarH),
+            cornerRadius = corner
+        )
+        drawRoundRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(Color(0xFF93C5FD), Color(0xFF38BDF8), Color(0xFF818CF8)),
+                startY = sy(376f),
+                endY = sy(704f)
+            ),
+            topLeft = Offset(sx(624f), sy(376f)),
+            size = Size(pillarW, pillarH),
+            cornerRadius = corner
+        )
+
+        // Subtle shadow under diagonal ribbon
+        drawLine(
+            color = Color(0xFF030816).copy(alpha = 0.42f),
+            start = Offset(sx(418f), sy(423f)),
+            end = Offset(sx(662f), sy(675f)),
+            strokeWidth = 82f * scale,
+            cap = StrokeCap.Round
+        )
+        // Diagonal acoustic bridge ribbon
+        drawLine(
+            brush = Brush.linearGradient(
+                colors = listOf(Color.White, Color(0xFF7DD3FC), Color(0xFF38BDF8), Color(0xFFA78BFA)),
+                start = Offset(sx(418f), sy(414f)),
+                end = Offset(sx(662f), sy(666f))
+            ),
+            start = Offset(sx(418f), sy(414f)),
+            end = Offset(sx(662f), sy(666f)),
+            strokeWidth = 76f * scale,
+            cap = StrokeCap.Round
+        )
     }
 }
 
